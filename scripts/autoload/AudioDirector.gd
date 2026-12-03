@@ -1,0 +1,463 @@
+extends Node
+
+## Fase 2 audio engine for Studio Run.
+##
+## Everything is loop-locked to a 12.000 s master clock (4 bars at 80 BPM).
+## Layers are started with `play(master_position)` so newly added pieces are
+## rhythmically aligned with the ones already playing.
+##
+## Sample mode is requested explicitly on every AudioStreamPlayer
+## (`AudioServer.PLAYBACK_TYPE_SAMPLE`), as required by docs/PLAN.md.
+
+signal layers_synced(summary: Dictionary)
+
+const PIECES_PATH := "res://data/pieces.json"
+const NOISE_STREAM_PATH := "res://assets/audio/sfx/studio_noise.ogg"
+const SFX_COMMON_PATH := "res://assets/audio/sfx/select_common.ogg"
+const SFX_RARE_PATH := "res://assets/audio/sfx/select_rare.ogg"
+const SFX_LEGENDARY_PATH := "res://assets/audio/sfx/select_legendary.ogg"
+
+const LOOP_LENGTH := 12.0
+const BROKEN_BUS_NAME := "BrokenFX"
+const PREVIEW_SECONDS := 2.0
+const PREVIEW_DUCK_DB := -14.0
+const PREVIEW_VOLUME_DB := -2.0
+const NOISE_GAIN := 0.55
+const SFX_VOLUME_DB := -6.0
+
+## Per-layer gain staging. Stems are peak-normalised, so these keep a
+## five-layer mix below clipping without hiding any layer.
+const LAYER_VOLUME_DB := {
+	"bass": -10.0,
+	"rhythm": -10.5,
+	"lead": -12.0,
+	"arpeggio": -12.5,
+	"fx": -14.0,
+}
+## Extra attenuation for the second/third piece on the same layer so the
+## first one is never silenced.
+const DUP_VOLUME_STEP_DB := 2.0
+const DUP_FIRST_ATTENUATION_DB := 1.5
+const DUP_PITCH_OFFSETS := [1.0, 1.0025, 0.9975]
+
+var _pieces_by_id: Dictionary = {}
+var _players: Dictionary = {}  # piece_id -> AudioStreamPlayer
+var _broken_bus_index := -1
+
+var _noise_player: AudioStreamPlayer
+var _preview_player: AudioStreamPlayer
+var _sfx_player: AudioStreamPlayer
+
+var _running := false
+var _clock_start_usec := 0
+var _master_pos := 0.0
+var _volume_factor := 1.0
+
+var _preview_token := 0
+var _preview_active := false
+var _preview_saved_db: Dictionary = {}  # AudioStreamPlayer -> float
+
+
+func _ready() -> void:
+	_ensure_ready()
+	set_process(true)
+
+
+func _process(_delta: float) -> void:
+	if _running:
+		_master_pos = _clock_position()
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+## Starts the 12 s master clock and the ambient noise loop.
+func start_run_audio() -> void:
+	_ensure_ready()
+	_cancel_preview()
+	_running = true
+	_clock_start_usec = Time.get_ticks_usec()
+	_master_pos = 0.0
+	for piece_id: String in _players.keys():
+		var player: AudioStreamPlayer = _players[piece_id]
+		if player.stream != null:
+			player.play(0.0)
+	if _noise_player != null and _noise_player.stream != null:
+		_noise_player.play(0.0)
+	_update_noise_volume()
+
+
+## Stops every stem, the ambient noise and the preview/SFX players.
+func stop_all() -> void:
+	_cancel_preview()
+	for player: AudioStreamPlayer in _players.values():
+		player.stop()
+	if _noise_player != null:
+		_noise_player.stop()
+	if _sfx_player != null:
+		_sfx_player.stop()
+	_running = false
+	_master_pos = 0.0
+	_volume_factor = 1.0
+	_preview_token += 1
+
+
+## Synchronises the active layer set with `selected_pieces`.
+##
+## `selected_pieces` accepts piece dictionaries (as produced by data/pieces.json
+## and SeedRng, optionally with `isBroken`) or piece id strings.
+## `volume_factor` is the score volume factor: ambient noise is inversely
+## proportional to it and fully muted at `volume_factor >= 1.0`.
+func sync_layers(selected_pieces: Array, volume_factor: float) -> Dictionary:
+	_ensure_ready()
+	_cancel_preview()
+	_volume_factor = clampf(volume_factor, 0.0, 1.0)
+
+	var resolved: Dictionary = {}
+	var order: Array[String] = []
+	for item: Variant in selected_pieces:
+		var piece: Dictionary = _resolve_piece(item)
+		if piece.is_empty():
+			continue
+		var piece_id := str(piece.get("id", ""))
+		if piece_id.is_empty() or resolved.has(piece_id):
+			continue
+		resolved[piece_id] = piece
+		order.append(piece_id)
+
+	if not _running and not order.is_empty():
+		start_run_audio()
+
+	var layer_totals: Dictionary = {}
+	for piece_id: String in order:
+		var layer := _layer_of(resolved[piece_id])
+		layer_totals[layer] = int(layer_totals.get(layer, 0)) + 1
+
+	# Drop players that are no longer part of the set.
+	for piece_id: String in _players.keys():
+		if not resolved.has(piece_id):
+			var stale: AudioStreamPlayer = _players[piece_id]
+			stale.stop()
+			stale.queue_free()
+			_players.erase(piece_id)
+
+	var start_position := get_master_position()
+	var layer_seen: Dictionary = {}
+	var duplicate_count := 0
+	var broken_count := 0
+
+	for piece_id: String in order:
+		var piece: Dictionary = resolved[piece_id]
+		var layer := _layer_of(piece)
+		var index := int(layer_seen.get(layer, 0))
+		layer_seen[layer] = index + 1
+		var total := int(layer_totals[layer])
+		var is_broken := bool(piece.get("isBroken", false))
+
+		var volume_db := float(LAYER_VOLUME_DB.get(layer, -12.0))
+		if bool(piece.get("isStrongVolume", false)):
+			volume_db += 1.5
+		var pitch := 1.0
+		if total >= 2:
+			if index > 0:
+				duplicate_count += 1
+			volume_db -= DUP_FIRST_ATTENUATION_DB + DUP_VOLUME_STEP_DB * float(index)
+			if index > 0:
+				pitch = float(DUP_PITCH_OFFSETS[index % DUP_PITCH_OFFSETS.size()])
+		if is_broken:
+			broken_count += 1
+			volume_db -= 2.0
+
+		var player: AudioStreamPlayer = _players.get(piece_id)
+		if player == null:
+			var stream := _load_loop_stream(str(piece.get("stemPath", "")))
+			if stream == null:
+				continue
+			player = _create_player()
+			player.stream = stream
+			_players[piece_id] = player
+
+		player.bus = BROKEN_BUS_NAME if is_broken else &"Master"
+		player.volume_db = volume_db
+		player.pitch_scale = pitch
+		if not player.playing:
+			player.play(start_position)
+
+	_update_noise_volume()
+
+	var summary := {
+		"active": _players.size(),
+		"duplicates": duplicate_count,
+		"broken": broken_count,
+		"volume_factor": _volume_factor,
+		"noise_db": _noise_player.volume_db if _noise_player != null else -80.0,
+		"master_position": get_master_position(),
+	}
+	layers_synced.emit(summary)
+	return summary
+
+
+## Plays 2.0 s of one stem while briefly ducking the active mix.
+func preview_piece(piece_id: String) -> void:
+	_ensure_ready()
+	var piece: Dictionary = _resolve_piece(piece_id)
+	if piece.is_empty():
+		push_warning("AudioDirector.preview_piece: unknown piece '%s'." % piece_id)
+		return
+	var stream := _load_loop_stream(str(piece.get("stemPath", "")))
+	if stream == null:
+		return
+
+	_cancel_preview()
+	var token := _preview_token
+	_preview_active = true
+	_preview_saved_db.clear()
+	for player: AudioStreamPlayer in _players.values():
+		if player.playing:
+			_preview_saved_db[player] = player.volume_db
+			player.volume_db = player.volume_db + PREVIEW_DUCK_DB
+
+	_preview_player.stream = stream
+	_preview_player.volume_db = PREVIEW_VOLUME_DB
+	_preview_player.play(0.0)
+
+	var tree := get_tree()
+	if tree == null:
+		# Unit-test / tooling path: no timer available, do not leave the mix ducked.
+		_finish_preview()
+		return
+
+	await tree.create_timer(PREVIEW_SECONDS).timeout
+	if token != _preview_token:
+		return  # A newer preview or sync_layers() superseded this one.
+	_finish_preview()
+
+
+## Plays the selection SFX matching the piece rarity.
+func play_select_sfx(rarity: String) -> void:
+	_ensure_ready()
+	var key := rarity.to_upper()
+	var path := SFX_COMMON_PATH
+	if key == "RARE":
+		path = SFX_RARE_PATH
+	elif key == "LEGENDARY":
+		path = SFX_LEGENDARY_PATH
+	var stream: AudioStream = load(path)
+	if stream == null:
+		return
+	_sfx_player.stream = stream
+	_sfx_player.volume_db = SFX_VOLUME_DB
+	_sfx_player.stop()
+	_sfx_player.play(0.0)
+
+
+# ---------------------------------------------------------------------------
+# Getters (UI / tests)
+# ---------------------------------------------------------------------------
+
+## Current loop position in seconds, 0.0 .. 12.0.
+func get_master_position() -> float:
+	if not _running:
+		return fposmod(_master_pos, LOOP_LENGTH)
+	return fposmod(_clock_position(), LOOP_LENGTH)
+
+
+func is_running() -> bool:
+	return _running
+
+
+func get_active_piece_ids() -> Array[String]:
+	var result: Array[String] = []
+	for piece_id: String in _players.keys():
+		result.append(piece_id)
+	return result
+
+
+func get_stem_player(piece_id: String) -> AudioStreamPlayer:
+	return _players.get(piece_id)
+
+
+func get_noise_player() -> AudioStreamPlayer:
+	return _noise_player
+
+
+func get_preview_player() -> AudioStreamPlayer:
+	return _preview_player
+
+
+func get_sfx_player() -> AudioStreamPlayer:
+	return _sfx_player
+
+
+func get_broken_bus_index() -> int:
+	return _broken_bus_index
+
+
+func is_preview_active() -> bool:
+	return _preview_active
+
+
+func get_volume_factor() -> float:
+	return _volume_factor
+
+
+func get_layer_volume_db(layer: String) -> float:
+	return float(LAYER_VOLUME_DB.get(layer, -12.0))
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+func _ensure_ready() -> void:
+	if _pieces_by_id.is_empty():
+		_ensure_catalog()
+	if _broken_bus_index < 0:
+		_ensure_broken_bus()
+	if _noise_player == null or _preview_player == null or _sfx_player == null:
+		_ensure_aux_players()
+
+
+func _ensure_catalog() -> void:
+	_pieces_by_id.clear()
+	var file := FileAccess.open(PIECES_PATH, FileAccess.READ)
+	if file == null:
+		push_error("AudioDirector: cannot open %s." % PIECES_PATH)
+		return
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	file.close()
+	if not parsed is Array:
+		push_error("AudioDirector: %s must contain a JSON array." % PIECES_PATH)
+		return
+	for entry: Variant in parsed:
+		if not entry is Dictionary:
+			continue
+		var piece: Dictionary = entry
+		var piece_id := str(piece.get("id", ""))
+		if piece_id.is_empty():
+			continue
+		if not piece.has("audioLayer"):
+			piece["audioLayer"] = str(piece.get("layer", "rhythm"))
+		if not piece.has("stemPath"):
+			piece["stemPath"] = "res://assets/audio/stems/%s/%s.ogg" % [
+				str(piece.get("genre", "rock")), piece_id,
+			]
+		_pieces_by_id[piece_id] = piece
+
+
+func _ensure_broken_bus() -> void:
+	var index := AudioServer.get_bus_index(BROKEN_BUS_NAME)
+	if index == -1:
+		AudioServer.add_bus()
+		index = AudioServer.bus_count - 1
+		AudioServer.set_bus_name(index, BROKEN_BUS_NAME)
+		AudioServer.set_bus_send(index, &"Master")
+		AudioServer.set_bus_volume_db(index, -2.0)
+		var distortion := AudioEffectDistortion.new()
+		distortion.mode = AudioEffectDistortion.MODE_OVERDRIVE
+		distortion.drive = 0.32
+		distortion.pre_gain = -2.0
+		distortion.post_gain = -4.0
+		distortion.keep_hf_hz = 5000.0
+		AudioServer.add_bus_effect(index, distortion)
+	_broken_bus_index = index
+
+
+func _ensure_aux_players() -> void:
+	if _noise_player == null:
+		_noise_player = _create_player()
+		_noise_player.stream = _load_loop_stream(NOISE_STREAM_PATH)
+		_noise_player.volume_db = -80.0
+	if _preview_player == null:
+		_preview_player = _create_player()
+	if _sfx_player == null:
+		_sfx_player = _create_player()
+
+
+func _create_player() -> AudioStreamPlayer:
+	var player := AudioStreamPlayer.new()
+	player.name = "StemPlayer"
+	# docs/PLAN.md requires Sample mode (Godot 4.3 exposes playback_type).
+	player.playback_type = AudioServer.PLAYBACK_TYPE_SAMPLE
+	player.max_polyphony = 1
+	player.bus = &"Master"
+	add_child(player)
+	return player
+
+
+func _load_loop_stream(path: String) -> AudioStream:
+	if path.is_empty() or not ResourceLoader.exists(path):
+		push_error("AudioDirector: missing audio stream '%s'." % path)
+		return null
+	var stream: AudioStream = load(path)
+	if stream is AudioStreamOggVorbis:
+		# Defence in depth: the .import file already sets loop=true.
+		(stream as AudioStreamOggVorbis).loop = true
+	return stream
+
+
+func _resolve_piece(item: Variant) -> Dictionary:
+	if item is String:
+		var found: Dictionary = _pieces_by_id.get(item, {})
+		return found
+	if not item is Dictionary:
+		return {}
+	var supplied: Dictionary = item
+	var piece_id := str(supplied.get("id", ""))
+	var base: Dictionary = _pieces_by_id.get(piece_id, {}).duplicate(true)
+	# Runtime fields (isBroken, etc.) win, but catalog fields fill the gaps.
+	for key: Variant in supplied.keys():
+		base[key] = supplied[key]
+	if base.is_empty():
+		return {}
+	if not base.has("audioLayer"):
+		base["audioLayer"] = str(base.get("layer", "rhythm"))
+	if not base.has("stemPath"):
+		base["stemPath"] = "res://assets/audio/stems/%s/%s.ogg" % [
+			str(base.get("genre", "rock")), piece_id,
+		]
+	return base
+
+
+func _layer_of(piece: Dictionary) -> String:
+	return str(piece.get("audioLayer", piece.get("layer", "rhythm")))
+
+
+func _clock_position() -> float:
+	var elapsed := float(Time.get_ticks_usec() - _clock_start_usec) / 1_000_000.0
+	# Compensate output latency so a newly started player lands on the same
+	# audible beat as the players that are already running.
+	var audible := maxf(0.0, elapsed - AudioServer.get_output_latency())
+	return audible
+
+
+func _update_noise_volume() -> void:
+	if _noise_player == null:
+		return
+	var gain := clampf(1.0 - _volume_factor, 0.0, 1.0)
+	if gain <= 0.001:
+		_noise_player.volume_db = -80.0
+		_noise_player.stop()
+		return
+	_noise_player.volume_db = linear_to_db(gain * NOISE_GAIN)
+	if _running and not _noise_player.playing and _noise_player.stream != null:
+		_noise_player.play(get_master_position())
+
+
+func _cancel_preview() -> void:
+	_preview_token += 1
+	if _preview_active:
+		_finish_preview()
+	if _preview_player != null:
+		_preview_player.stop()
+
+
+func _finish_preview() -> void:
+	for player: Variant in _preview_saved_db.keys():
+		if is_instance_valid(player):
+			(player as AudioStreamPlayer).volume_db = float(_preview_saved_db[player])
+	_preview_saved_db.clear()
+	_preview_active = false
+	if _preview_player != null:
+		_preview_player.stop()

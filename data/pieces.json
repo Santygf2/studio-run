@@ -4,219 +4,259 @@
     "name": "Fender Player Precision Bass",
     "genre": "rock",
     "layer": "bass",
+    "audioLayer": "bass",
     "rarity": "COMMON",
     "baseScore": 10,
     "isStrongVolume": true,
     "unlockLevel": 1,
-    "productSlug": "fender-player-precision-bass"
+    "productSlug": "fender-player-precision-bass",
+    "stemPath": "res://assets/audio/stems/rock/rock_precision_bass.ogg"
   },
   {
     "id": "electronic_mpk_mini",
     "name": "Akai MPK Mini MK3",
     "genre": "electronic",
     "layer": "rhythm",
+    "audioLayer": "rhythm",
     "rarity": "COMMON",
     "baseScore": 10,
     "isStrongVolume": false,
     "unlockLevel": 1,
-    "productSlug": "akai-mpk-mini-mk3"
+    "productSlug": "akai-mpk-mini-mk3",
+    "stemPath": "res://assets/audio/stems/electronic/electronic_mpk_mini.ogg"
   },
   {
     "id": "rock_telecaster_rhythm",
     "name": "Squier Classic Vibe '60s Telecaster",
     "genre": "rock",
     "layer": "rhythm",
+    "audioLayer": "rhythm",
     "rarity": "COMMON",
     "baseScore": 10,
     "isStrongVolume": false,
     "unlockLevel": 1,
-    "productSlug": "squier-classic-vibe-60s-telecaster"
+    "productSlug": "squier-classic-vibe-60s-telecaster",
+    "stemPath": "res://assets/audio/stems/rock/rock_telecaster_rhythm.ogg"
   },
   {
     "id": "electronic_casio_keys",
     "name": "Casio CDP-S160 Piano Digital",
     "genre": "electronic",
     "layer": "arpeggio",
+    "audioLayer": "arpeggio",
     "rarity": "COMMON",
     "baseScore": 10,
     "isStrongVolume": false,
     "unlockLevel": 2,
-    "productSlug": "casio-cdp-s160"
+    "productSlug": "casio-cdp-s160",
+    "stemPath": "res://assets/audio/stems/electronic/electronic_casio_keys.ogg"
   },
   {
     "id": "rock_roadshow_drums",
     "name": "Pearl Roadshow 5 piezas",
     "genre": "rock",
     "layer": "rhythm",
+    "audioLayer": "rhythm",
     "rarity": "UNCOMMON",
     "baseScore": 25,
     "isStrongVolume": true,
     "unlockLevel": 1,
-    "productSlug": "pearl-roadshow"
+    "productSlug": "pearl-roadshow",
+    "stemPath": "res://assets/audio/stems/rock/rock_roadshow_drums.ogg"
   },
   {
     "id": "electronic_model_d_bass",
     "name": "Behringer Model D Sintetizador Analógico",
     "genre": "electronic",
     "layer": "bass",
+    "audioLayer": "bass",
     "rarity": "UNCOMMON",
     "baseScore": 25,
     "isStrongVolume": false,
     "unlockLevel": 3,
-    "productSlug": "behringer-model-d"
+    "productSlug": "behringer-model-d",
+    "stemPath": "res://assets/audio/stems/electronic/electronic_model_d_bass.ogg"
   },
   {
     "id": "rock_stratocaster_lead",
     "name": "Fender Player II Stratocaster",
     "genre": "rock",
     "layer": "lead",
+    "audioLayer": "lead",
     "rarity": "UNCOMMON",
     "baseScore": 25,
     "isStrongVolume": false,
     "unlockLevel": 2,
-    "productSlug": "fender-player-ii-stratocaster"
+    "productSlug": "fender-player-ii-stratocaster",
+    "stemPath": "res://assets/audio/stems/rock/rock_stratocaster_lead.ogg"
   },
   {
     "id": "jazz_f310_rhythm",
     "name": "Yamaha F310",
     "genre": "jazz",
     "layer": "rhythm",
+    "audioLayer": "rhythm",
     "rarity": "COMMON",
     "baseScore": 10,
     "isStrongVolume": false,
     "unlockLevel": 4,
-    "productSlug": "yamaha-f310"
+    "productSlug": "yamaha-f310",
+    "stemPath": "res://assets/audio/stems/jazz/jazz_f310_rhythm.ogg"
   },
   {
     "id": "jazz_cb60_bass",
     "name": "Fender CB-60SCE Acoustic Bass",
     "genre": "jazz",
     "layer": "bass",
+    "audioLayer": "bass",
     "rarity": "COMMON",
     "baseScore": 10,
     "isStrongVolume": true,
     "unlockLevel": 5,
-    "productSlug": "fender-cb-60sce"
+    "productSlug": "fender-cb-60sce",
+    "stemPath": "res://assets/audio/stems/jazz/jazz_cb60_bass.ogg"
   },
   {
     "id": "jazz_sr300e_bass",
     "name": "Ibanez SR300E",
     "genre": "jazz",
     "layer": "bass",
+    "audioLayer": "bass",
     "rarity": "UNCOMMON",
     "baseScore": 25,
     "isStrongVolume": true,
     "unlockLevel": 5,
-    "productSlug": "ibanez-sr300e"
+    "productSlug": "ibanez-sr300e",
+    "stemPath": "res://assets/audio/stems/jazz/jazz_sr300e_bass.ogg"
   },
   {
     "id": "jazz_blues_driver_fx",
     "name": "Boss BD-2 Blues Driver",
     "genre": "jazz",
     "layer": "fx",
+    "audioLayer": "fx",
     "rarity": "UNCOMMON",
     "baseScore": 25,
     "isStrongVolume": false,
     "unlockLevel": 6,
-    "productSlug": "boss-bd-2-blues-driver"
+    "productSlug": "boss-bd-2-blues-driver",
+    "stemPath": "res://assets/audio/stems/jazz/jazz_blues_driver_fx.ogg"
   },
   {
     "id": "electronic_kross_lead",
     "name": "Korg Kross 2 61 Workstation",
     "genre": "electronic",
     "layer": "lead",
+    "audioLayer": "lead",
     "rarity": "UNCOMMON",
     "baseScore": 25,
     "isStrongVolume": false,
     "unlockLevel": 6,
-    "productSlug": "korg-kross-2-61"
+    "productSlug": "korg-kross-2-61",
+    "stemPath": "res://assets/audio/stems/electronic/electronic_kross_lead.ogg"
   },
   {
     "id": "rock_les_paul_lead",
     "name": "Gibson Les Paul Standard '50s",
     "genre": "rock",
     "layer": "lead",
+    "audioLayer": "lead",
     "rarity": "RARE",
     "baseScore": 50,
     "isStrongVolume": false,
     "unlockLevel": 6,
-    "productSlug": "gibson-les-paul-standard-50s"
+    "productSlug": "gibson-les-paul-standard-50s",
+    "stemPath": "res://assets/audio/stems/rock/rock_les_paul_lead.ogg"
   },
   {
     "id": "jazz_fgx800c_lead",
     "name": "Yamaha FGX800C",
     "genre": "jazz",
     "layer": "lead",
+    "audioLayer": "lead",
     "rarity": "UNCOMMON",
     "baseScore": 25,
     "isStrongVolume": false,
     "unlockLevel": 7,
-    "productSlug": "yamaha-fgx800c"
+    "productSlug": "yamaha-fgx800c",
+    "stemPath": "res://assets/audio/stems/jazz/jazz_fgx800c_lead.ogg"
   },
   {
     "id": "rock_ds1_fx",
     "name": "Boss DS-1 Distortion",
     "genre": "rock",
     "layer": "fx",
+    "audioLayer": "fx",
     "rarity": "RARE",
     "baseScore": 50,
     "isStrongVolume": false,
     "unlockLevel": 3,
-    "productSlug": "boss-ds-1"
+    "productSlug": "boss-ds-1",
+    "stemPath": "res://assets/audio/stems/rock/rock_ds1_fx.ogg"
   },
   {
     "id": "jazz_p45_arpeggio",
     "name": "Yamaha P-45 Piano Digital",
     "genre": "jazz",
     "layer": "arpeggio",
+    "audioLayer": "arpeggio",
     "rarity": "RARE",
     "baseScore": 50,
     "isStrongVolume": false,
     "unlockLevel": 8,
-    "productSlug": "yamaha-p45"
+    "productSlug": "yamaha-p45",
+    "stemPath": "res://assets/audio/stems/jazz/jazz_p45_arpeggio.ogg"
   },
   {
     "id": "electronic_gt1_fx",
     "name": "Boss GT-1 Guitar Effects Processor",
     "genre": "electronic",
     "layer": "fx",
+    "audioLayer": "fx",
     "rarity": "RARE",
     "baseScore": 50,
     "isStrongVolume": false,
     "unlockLevel": 7,
-    "productSlug": "boss-gt-1"
+    "productSlug": "boss-gt-1",
+    "stemPath": "res://assets/audio/stems/electronic/electronic_gt1_fx.ogg"
   },
   {
     "id": "jazz_zildjian_rhythm",
     "name": "Zildjian S Series Set de Platillos",
     "genre": "jazz",
     "layer": "rhythm",
+    "audioLayer": "rhythm",
     "rarity": "LEGENDARY",
     "baseScore": 100,
     "isStrongVolume": true,
     "unlockLevel": 9,
-    "productSlug": "zildjian-s-series-set"
+    "productSlug": "zildjian-s-series-set",
+    "stemPath": "res://assets/audio/stems/jazz/jazz_zildjian_rhythm.ogg"
   },
   {
     "id": "rock_katana_amp",
     "name": "Boss Katana-50 MkII",
     "genre": "rock",
     "layer": "fx",
+    "audioLayer": "fx",
     "rarity": "LEGENDARY",
     "baseScore": 100,
     "isStrongVolume": true,
     "unlockLevel": 10,
-    "productSlug": "boss-katana-50-mkii"
+    "productSlug": "boss-katana-50-mkii",
+    "stemPath": "res://assets/audio/stems/rock/rock_katana_amp.ogg"
   },
   {
     "id": "electronic_dtx_drums",
     "name": "Yamaha DTX402K Batería Electrónica",
     "genre": "electronic",
     "layer": "rhythm",
+    "audioLayer": "rhythm",
     "rarity": "LEGENDARY",
     "baseScore": 100,
     "isStrongVolume": true,
     "unlockLevel": 10,
-    "productSlug": "yamaha-dtx402k"
+    "productSlug": "yamaha-dtx402k",
+    "stemPath": "res://assets/audio/stems/electronic/electronic_dtx_drums.ogg"
   }
 ]
