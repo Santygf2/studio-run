@@ -1,0 +1,222 @@
+[
+  {
+    "id": "rock_precision_bass",
+    "name": "Fender Player Precision Bass",
+    "genre": "rock",
+    "layer": "bass",
+    "rarity": "COMMON",
+    "baseScore": 10,
+    "isStrongVolume": true,
+    "unlockLevel": 1,
+    "productSlug": "fender-player-precision-bass"
+  },
+  {
+    "id": "electronic_mpk_mini",
+    "name": "Akai MPK Mini MK3",
+    "genre": "electronic",
+    "layer": "rhythm",
+    "rarity": "COMMON",
+    "baseScore": 10,
+    "isStrongVolume": false,
+    "unlockLevel": 1,
+    "productSlug": "akai-mpk-mini-mk3"
+  },
+  {
+    "id": "rock_telecaster_rhythm",
+    "name": "Squier Classic Vibe '60s Telecaster",
+    "genre": "rock",
+    "layer": "rhythm",
+    "rarity": "COMMON",
+    "baseScore": 10,
+    "isStrongVolume": false,
+    "unlockLevel": 1,
+    "productSlug": "squier-classic-vibe-60s-telecaster"
+  },
+  {
+    "id": "electronic_casio_keys",
+    "name": "Casio CDP-S160 Piano Digital",
+    "genre": "electronic",
+    "layer": "arpeggio",
+    "rarity": "COMMON",
+    "baseScore": 10,
+    "isStrongVolume": false,
+    "unlockLevel": 2,
+    "productSlug": "casio-cdp-s160"
+  },
+  {
+    "id": "rock_roadshow_drums",
+    "name": "Pearl Roadshow 5 piezas",
+    "genre": "rock",
+    "layer": "rhythm",
+    "rarity": "UNCOMMON",
+    "baseScore": 25,
+    "isStrongVolume": true,
+    "unlockLevel": 1,
+    "productSlug": "pearl-roadshow"
+  },
+  {
+    "id": "electronic_model_d_bass",
+    "name": "Behringer Model D Sintetizador Analógico",
+    "genre": "electronic",
+    "layer": "bass",
+    "rarity": "UNCOMMON",
+    "baseScore": 25,
+    "isStrongVolume": false,
+    "unlockLevel": 3,
+    "productSlug": "behringer-model-d"
+  },
+  {
+    "id": "rock_stratocaster_lead",
+    "name": "Fender Player II Stratocaster",
+    "genre": "rock",
+    "layer": "lead",
+    "rarity": "UNCOMMON",
+    "baseScore": 25,
+    "isStrongVolume": false,
+    "unlockLevel": 2,
+    "productSlug": "fender-player-ii-stratocaster"
+  },
+  {
+    "id": "jazz_f310_rhythm",
+    "name": "Yamaha F310",
+    "genre": "jazz",
+    "layer": "rhythm",
+    "rarity": "COMMON",
+    "baseScore": 10,
+    "isStrongVolume": false,
+    "unlockLevel": 4,
+    "productSlug": "yamaha-f310"
+  },
+  {
+    "id": "jazz_cb60_bass",
+    "name": "Fender CB-60SCE Acoustic Bass",
+    "genre": "jazz",
+    "layer": "bass",
+    "rarity": "COMMON",
+    "baseScore": 10,
+    "isStrongVolume": true,
+    "unlockLevel": 5,
+    "productSlug": "fender-cb-60sce"
+  },
+  {
+    "id": "jazz_sr300e_bass",
+    "name": "Ibanez SR300E",
+    "genre": "jazz",
+    "layer": "bass",
+    "rarity": "UNCOMMON",
+    "baseScore": 25,
+    "isStrongVolume": true,
+    "unlockLevel": 5,
+    "productSlug": "ibanez-sr300e"
+  },
+  {
+    "id": "jazz_blues_driver_fx",
+    "name": "Boss BD-2 Blues Driver",
+    "genre": "jazz",
+    "layer": "fx",
+    "rarity": "UNCOMMON",
+    "baseScore": 25,
+    "isStrongVolume": false,
+    "unlockLevel": 6,
+    "productSlug": "boss-bd-2-blues-driver"
+  },
+  {
+    "id": "electronic_kross_lead",
+    "name": "Korg Kross 2 61 Workstation",
+    "genre": "electronic",
+    "layer": "lead",
+    "rarity": "UNCOMMON",
+    "baseScore": 25,
+    "isStrongVolume": false,
+    "unlockLevel": 6,
+    "productSlug": "korg-kross-2-61"
+  },
+  {
+    "id": "rock_les_paul_lead",
+    "name": "Gibson Les Paul Standard '50s",
+    "genre": "rock",
+    "layer": "lead",
+    "rarity": "RARE",
+    "baseScore": 50,
+    "isStrongVolume": false,
+    "unlockLevel": 6,
+    "productSlug": "gibson-les-paul-standard-50s"
+  },
+  {
+    "id": "jazz_fgx800c_lead",
+    "name": "Yamaha FGX800C",
+    "genre": "jazz",
+    "layer": "lead",
+    "rarity": "UNCOMMON",
+    "baseScore": 25,
+    "isStrongVolume": false,
+    "unlockLevel": 7,
+    "productSlug": "yamaha-fgx800c"
+  },
+  {
+    "id": "rock_ds1_fx",
+    "name": "Boss DS-1 Distortion",
+    "genre": "rock",
+    "layer": "fx",
+    "rarity": "RARE",
+    "baseScore": 50,
+    "isStrongVolume": false,
+    "unlockLevel": 3,
+    "productSlug": "boss-ds-1"
+  },
+  {
+    "id": "jazz_p45_arpeggio",
+    "name": "Yamaha P-45 Piano Digital",
+    "genre": "jazz",
+    "layer": "arpeggio",
+    "rarity": "RARE",
+    "baseScore": 50,
+    "isStrongVolume": false,
+    "unlockLevel": 8,
+    "productSlug": "yamaha-p45"
+  },
+  {
+    "id": "electronic_gt1_fx",
+    "name": "Boss GT-1 Guitar Effects Processor",
+    "genre": "electronic",
+    "layer": "fx",
+    "rarity": "RARE",
+    "baseScore": 50,
+    "isStrongVolume": false,
+    "unlockLevel": 7,
+    "productSlug": "boss-gt-1"
+  },
+  {
+    "id": "jazz_zildjian_rhythm",
+    "name": "Zildjian S Series Set de Platillos",
+    "genre": "jazz",
+    "layer": "rhythm",
+    "rarity": "LEGENDARY",
+    "baseScore": 100,
+    "isStrongVolume": true,
+    "unlockLevel": 9,
+    "productSlug": "zildjian-s-series-set"
+  },
+  {
+    "id": "rock_katana_amp",
+    "name": "Boss Katana-50 MkII",
+    "genre": "rock",
+    "layer": "fx",
+    "rarity": "LEGENDARY",
+    "baseScore": 100,
+    "isStrongVolume": true,
+    "unlockLevel": 10,
+    "productSlug": "boss-katana-50-mkii"
+  },
+  {
+    "id": "electronic_dtx_drums",
+    "name": "Yamaha DTX402K Batería Electrónica",
+    "genre": "electronic",
+    "layer": "rhythm",
+    "rarity": "LEGENDARY",
+    "baseScore": 100,
+    "isStrongVolume": true,
+    "unlockLevel": 10,
+    "productSlug": "yamaha-dtx402k"
+  }
+]

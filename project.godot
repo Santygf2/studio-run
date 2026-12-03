@@ -12,7 +12,12 @@ config_version=5
 
 config/name="Studio Run"
 config/features=PackedStringArray("4.3", "GL Compatibility")
+run/main_scene="res://scenes/Boot.tscn"
 config/icon="res://icon.svg"
+
+[autoload]
+
+GameState="*res://scripts/autoload/GameState.gd"
 
 [display]
 

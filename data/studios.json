@@ -1,0 +1,32 @@
+[
+  {
+    "id": "garage",
+    "name": "Garaje",
+    "rooms": 3,
+    "cardsPerRoom": 3,
+    "unlockTotalScore": 0,
+    "enableBrokenPieces": false,
+    "enableMixRoom": false,
+    "noiseStartRoom": 4
+  },
+  {
+    "id": "club",
+    "name": "Club",
+    "rooms": 4,
+    "cardsPerRoom": 3,
+    "unlockTotalScore": 250,
+    "enableBrokenPieces": true,
+    "enableMixRoom": false,
+    "noiseStartRoom": 4
+  },
+  {
+    "id": "studio_pro",
+    "name": "Estudio Pro",
+    "rooms": 5,
+    "cardsPerRoom": 4,
+    "unlockTotalScore": 800,
+    "enableBrokenPieces": true,
+    "enableMixRoom": true,
+    "noiseStartRoom": 4
+  }
+]
