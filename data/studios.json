@@ -2,6 +2,9 @@
   {
     "id": "garage",
     "name": "Garaje",
+    "genre": "rock",
+    "bpm": 96,
+    "scoreMultiplier": 1.0,
     "rooms": 3,
     "cardsPerRoom": 3,
     "unlockTotalScore": 0,
@@ -12,6 +15,9 @@
   {
     "id": "club",
     "name": "Club",
+    "genre": "jazz",
+    "bpm": 112,
+    "scoreMultiplier": 1.35,
     "rooms": 4,
     "cardsPerRoom": 3,
     "unlockTotalScore": 250,
@@ -22,6 +28,9 @@
   {
     "id": "studio_pro",
     "name": "Estudio Pro",
+    "genre": "electronic",
+    "bpm": 128,
+    "scoreMultiplier": 1.75,
     "rooms": 5,
     "cardsPerRoom": 4,
     "unlockTotalScore": 800,

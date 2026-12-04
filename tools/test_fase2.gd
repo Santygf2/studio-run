@@ -187,16 +187,26 @@ func _test_sync_layers() -> void:
 	_eq(_director.get_active_piece_ids().size(), 5, "five active piece players")
 	_check(_director.is_running(), "sync_layers keeps the 12 s clock running")
 
+	var expected_playback := (
+		AudioServer.PLAYBACK_TYPE_SAMPLE
+		if OS.has_feature("web")
+		else AudioServer.PLAYBACK_TYPE_STREAM
+	)
 	var all_playing := true
-	var all_sample_mode := true
+	var all_expected_mode := true
 	for piece_id: String in _director.get_active_piece_ids():
 		var player: AudioStreamPlayer = _director.get_stem_player(piece_id)
 		if player == null or not player.playing:
 			all_playing = false
-		if player != null and player.playback_type != AudioServer.PLAYBACK_TYPE_SAMPLE:
-			all_sample_mode = false
+		if player != null and player.playback_type != expected_playback:
+			all_expected_mode = false
 	_check(all_playing, "all five stem players are playing")
-	_check(all_sample_mode, "all stem players use AudioServer.PLAYBACK_TYPE_SAMPLE")
+	_check(
+		all_expected_mode,
+		"stem players use %s playback" % (
+			"PLAYBACK_TYPE_SAMPLE" if OS.has_feature("web") else "PLAYBACK_TYPE_STREAM"
+		)
+	)
 
 	var precision: AudioStreamPlayer = _director.get_stem_player("rock_precision_bass")
 	var jazz_bass: AudioStreamPlayer = _director.get_stem_player("jazz_cb60_bass")

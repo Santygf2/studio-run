@@ -4,10 +4,14 @@ extends RefCounted
 ## Persistence layer:
 ## - Native: user://save.json
 ## - Web: localStorage["mansion-instrumental:studio-run:v1"]
+##
+## Version 2 adds `coins` and `pieceStats` (Fase 3B RPG). Loading is
+## forward/backward compatible: unknown keys are ignored and missing keys are
+## defaulted by GameState, so version-1 saves keep working untouched.
 
 const SAVE_PATH := "user://save.json"
 const WEB_STORAGE_KEY := "mansion-instrumental:studio-run:v1"
-const SAVE_VERSION := 1
+const SAVE_VERSION := 2
 
 
 static func save_state(state: Dictionary) -> bool:

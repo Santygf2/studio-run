@@ -12,6 +12,7 @@ extends Node
 signal layers_synced(summary: Dictionary)
 
 const PIECES_PATH := "res://data/pieces.json"
+const STUDIOS_PATH := "res://data/studios.json"
 const NOISE_STREAM_PATH := "res://assets/audio/sfx/studio_noise.ogg"
 const SFX_COMMON_PATH := "res://assets/audio/sfx/select_common.ogg"
 const SFX_RARE_PATH := "res://assets/audio/sfx/select_rare.ogg"
@@ -24,6 +25,22 @@ const PREVIEW_DUCK_DB := -14.0
 const PREVIEW_VOLUME_DB := -2.0
 const NOISE_GAIN := 0.55
 const SFX_VOLUME_DB := -6.0
+
+## Fase 3B dual-track rhythm engine: backing bed + one focused instrument.
+const BACKING_PATH_FORMAT := "res://assets/audio/backing/backing_%s.ogg"
+const INSTRUMENT_STEM_FORMAT := "res://assets/audio/stems/%s/%s.ogg"
+const TRACK_BARS := 8
+const TRACK_BEATS_PER_BAR := 4
+const BACKING_VOLUME_DB := -6.0
+const INSTRUMENT_ACTIVE_DB := 0.0
+const INSTRUMENT_MUTED_DB := -40.0
+## dB per second used by set_instrument_active() to avoid clicks.
+const INSTRUMENT_RAMP_DB_PER_SEC := 420.0
+const DEFAULT_GENRE_BPM := {
+	"rock": 96,
+	"jazz": 112,
+	"electronic": 128,
+}
 
 ## Per-layer gain staging. Stems are peak-normalised, so these keep a
 ## five-layer mix below clipping without hiding any layer.
@@ -48,6 +65,17 @@ var _noise_player: AudioStreamPlayer
 var _preview_player: AudioStreamPlayer
 var _sfx_player: AudioStreamPlayer
 
+var _backing_player: AudioStreamPlayer
+var _instrument_player: AudioStreamPlayer
+var _track_genre := ""
+var _track_instrument := ""
+var _track_running := false
+var _track_start_usec := 0
+var _loop_duration := 0.0
+var _instrument_active := true
+var _instrument_volume_db := INSTRUMENT_ACTIVE_DB
+var _studios_by_genre: Dictionary = {}  # genre -> bpm
+
 var _running := false
 var _clock_start_usec := 0
 var _master_pos := 0.0
@@ -63,13 +91,107 @@ func _ready() -> void:
 	set_process(true)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _running:
 		_master_pos = _clock_position()
+	_update_instrument_volume(delta)
 
 
 # ---------------------------------------------------------------------------
-# Public API
+# Fase 3B public API — dual-track rhythm playback
+# ---------------------------------------------------------------------------
+
+## Starts the genre backing bed and the focused instrument stem on the same
+## clock (both at position 0.0). Returns false when either stream is missing.
+func start_track(genre: String, instrument_category: String) -> bool:
+	_ensure_ready()
+	_stop_track()
+
+	var backing_stream := _load_loop_stream(BACKING_PATH_FORMAT % genre)
+	var instrument_stream := _load_loop_stream(
+		INSTRUMENT_STEM_FORMAT % [genre, instrument_category]
+	)
+	if backing_stream == null or instrument_stream == null:
+		push_error("AudioDirector.start_track: missing audio for %s/%s." % [
+			genre, instrument_category,
+		])
+		return false
+
+	_track_genre = genre
+	_track_instrument = instrument_category
+	_loop_duration = _loop_duration_for_bpm(_genre_bpm(genre))
+	# Every new song starts with the instrument audible.
+	_instrument_active = true
+
+	_backing_player.stream = backing_stream
+	_backing_player.volume_db = BACKING_VOLUME_DB
+	_backing_player.play(0.0)
+
+	_instrument_volume_db = INSTRUMENT_ACTIVE_DB if _instrument_active else INSTRUMENT_MUTED_DB
+	_instrument_player.stream = instrument_stream
+	_instrument_player.volume_db = _instrument_volume_db
+	_instrument_player.play(0.0)
+
+	_track_start_usec = Time.get_ticks_usec()
+	_track_running = true
+	return true
+
+
+## Cross-fades the instrument stem without stopping or restarting the loop.
+## `active = true` restores 0.0 dB; `false` fades down to -40.0 dB.
+func set_instrument_active(active: bool) -> void:
+	_instrument_active = active
+	if not _valid_player(_instrument_player):
+		return
+	if not _instrument_player.playing and _track_running:
+		_instrument_player.play(get_song_time())
+	_instrument_player.volume_db = _instrument_volume_db
+
+
+## Position inside the current loop, in seconds (0.0 .. get_loop_duration()).
+func get_song_time() -> float:
+	if not _track_running or _loop_duration <= 0.0:
+		return 0.0
+	var elapsed := float(Time.get_ticks_usec() - _track_start_usec) / 1_000_000.0
+	var audible := maxf(0.0, elapsed - AudioServer.get_output_latency())
+	return fposmod(audible, _loop_duration)
+
+
+## Duration of the active loop in seconds (0.0 before the first start_track).
+func get_loop_duration() -> float:
+	return _loop_duration
+
+
+func is_track_running() -> bool:
+	return _track_running
+
+
+func is_instrument_active() -> bool:
+	return _instrument_active
+
+
+func get_instrument_volume_db() -> float:
+	return _instrument_volume_db
+
+
+func get_track_genre() -> String:
+	return _track_genre
+
+
+func get_track_instrument() -> String:
+	return _track_instrument
+
+
+func get_backing_player() -> AudioStreamPlayer:
+	return _backing_player
+
+
+func get_instrument_player() -> AudioStreamPlayer:
+	return _instrument_player
+
+
+# ---------------------------------------------------------------------------
+# Fase 2 public API — legacy layer mixer (kept for the old tests/tools)
 # ---------------------------------------------------------------------------
 
 ## Starts the 12 s master clock and the ambient noise loop.
@@ -91,6 +213,7 @@ func start_run_audio() -> void:
 ## Stops every stem, the ambient noise and the preview/SFX players.
 func stop_all() -> void:
 	_cancel_preview()
+	_stop_track()
 	for player: AudioStreamPlayer in _players.values():
 		player.stop()
 	if _noise_player != null:
@@ -313,10 +436,14 @@ func get_layer_volume_db(layer: String) -> float:
 func _ensure_ready() -> void:
 	if _pieces_by_id.is_empty():
 		_ensure_catalog()
+	if _studios_by_genre.is_empty():
+		_ensure_studios()
 	if _broken_bus_index < 0:
 		_ensure_broken_bus()
 	if _noise_player == null or _preview_player == null or _sfx_player == null:
 		_ensure_aux_players()
+	if not _valid_player(_backing_player) or not _valid_player(_instrument_player):
+		_ensure_track_players()
 
 
 func _ensure_catalog() -> void:
@@ -375,11 +502,95 @@ func _ensure_aux_players() -> void:
 		_sfx_player = _create_player()
 
 
+func _ensure_track_players() -> void:
+	if not _valid_player(_backing_player):
+		_backing_player = _create_track_player("BackingPlayer")
+	if not _valid_player(_instrument_player):
+		_instrument_player = _create_track_player("InstrumentPlayer")
+
+
+func _valid_player(player: AudioStreamPlayer) -> bool:
+	return player != null and is_instance_valid(player)
+
+
+## Rhythm tracks always request Sample playback: it keeps the backing bed and
+## the instrument stem sample-locked on the same master clock, which is the
+## requirement for single-threaded Web exports and for precise hit windows.
+func _create_track_player(player_name: String) -> AudioStreamPlayer:
+	var player := AudioStreamPlayer.new()
+	player.name = player_name
+	player.playback_type = AudioServer.PLAYBACK_TYPE_SAMPLE
+	player.max_polyphony = 1
+	player.bus = &"Master"
+	add_child(player)
+	return player
+
+
+func _stop_track() -> void:
+	if _valid_player(_backing_player):
+		_backing_player.stop()
+	if _valid_player(_instrument_player):
+		_instrument_player.stop()
+	_track_running = false
+	_track_start_usec = 0
+
+
+func _update_instrument_volume(delta: float) -> void:
+	if not _valid_player(_instrument_player):
+		return
+	var target := INSTRUMENT_ACTIVE_DB if _instrument_active else INSTRUMENT_MUTED_DB
+	if is_equal_approx(_instrument_volume_db, target):
+		return
+	_instrument_volume_db = move_toward(
+		_instrument_volume_db,
+		target,
+		INSTRUMENT_RAMP_DB_PER_SEC * delta
+	)
+	_instrument_player.volume_db = _instrument_volume_db
+
+
+func _ensure_studios() -> void:
+	_studios_by_genre.clear()
+	if FileAccess.file_exists(STUDIOS_PATH):
+		var file := FileAccess.open(STUDIOS_PATH, FileAccess.READ)
+		if file != null:
+			var parsed: Variant = JSON.parse_string(file.get_as_text())
+			file.close()
+			if parsed is Array:
+				for entry: Variant in parsed:
+					if not entry is Dictionary:
+						continue
+					var genre := str((entry as Dictionary).get("genre", ""))
+					if genre.is_empty():
+						continue
+					_studios_by_genre[genre] = int((entry as Dictionary).get("bpm", 0))
+	for genre: String in DEFAULT_GENRE_BPM.keys():
+		if int(_studios_by_genre.get(genre, 0)) <= 0:
+			_studios_by_genre[genre] = int(DEFAULT_GENRE_BPM[genre])
+
+
+func _genre_bpm(genre: String) -> int:
+	var bpm := int(_studios_by_genre.get(genre, 0))
+	if bpm <= 0:
+		bpm = int(DEFAULT_GENRE_BPM.get(genre, 96))
+	return bpm
+
+
+func _loop_duration_for_bpm(bpm: int) -> float:
+	var safe_bpm := maxi(1, bpm)
+	return float(TRACK_BARS * TRACK_BEATS_PER_BAR) * 60.0 / float(safe_bpm)
+
+
 func _create_player() -> AudioStreamPlayer:
 	var player := AudioStreamPlayer.new()
 	player.name = "StemPlayer"
-	# docs/PLAN.md requires Sample mode (Godot 4.3 exposes playback_type).
-	player.playback_type = AudioServer.PLAYBACK_TYPE_SAMPLE
+	# Web exports are single-threaded and require Sample mode. Desktop drivers
+	# need Stream playback, otherwise the .ogg stems stay silent on Linux,
+	# Windows and macOS.
+	if OS.has_feature("web"):
+		player.playback_type = AudioServer.PLAYBACK_TYPE_SAMPLE
+	else:
+		player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	player.max_polyphony = 1
 	player.bus = &"Master"
 	add_child(player)

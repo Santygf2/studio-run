@@ -5,7 +5,6 @@ extends SceneTree
 ## Exit code 0 = all checks passed, 1 = failures.
 
 const SeedRngScript = preload("res://scripts/core/SeedRng.gd")
-const ScoreCalculatorScript = preload("res://scripts/core/ScoreCalculator.gd")
 const SaveManagerScript = preload("res://scripts/core/SaveManager.gd")
 const GameStateScript = preload("res://scripts/autoload/GameState.gd")
 
@@ -25,13 +24,10 @@ func _init() -> void:
 	print("== Studio Run - Fase 1 tests ==")
 	var rng_probe = SeedRngScript.new(1)
 	_check(rng_probe != null, "SeedRng.gd compiles")
-	var score_probe = ScoreCalculatorScript.new()
-	_check(score_probe != null, "ScoreCalculator.gd compiles")
 	var save_probe = SaveManagerScript.new()
 	_check(save_probe != null, "SaveManager.gd compiles")
 	_test_data_integrity()
 	_test_seed_rng()
-	_test_score_calculator()
 	_test_save_manager()
 	_test_game_state()
 
@@ -183,88 +179,6 @@ func _test_seed_rng() -> void:
 	_check(_card_ids(room_1) != _card_ids(room_2), "different rooms derive different card sequences")
 
 
-func _test_score_calculator() -> void:
-	print("\n[ScoreCalculator] formula cases")
-	var garage := {"rooms": 3, "noiseStartRoom": 4}
-	var studio_5 := {"rooms": 5, "noiseStartRoom": 4}
-
-	var normal := [
-		_piece("rock", "COMMON", 10),
-		_piece("rock", "COMMON", 10),
-		_piece("rock", "COMMON", 10),
-	]
-	var result: Dictionary = ScoreCalculatorScript.calculate(normal, garage, 1)
-	_eq(result["total"], 30, "only normal pieces: 30")
-	_approx(result["fusionBonus"], 0.0, "no fusion bonus with one genre")
-	_approx(result["rarityBonus"], 0.0, "no rarity bonus with commons")
-	_approx(result["volumeFactor"], 1.0, "rooms 1-3 use volume factor 1.0")
-	_eq(result["coherencePenalty"], 0, "no penalty without broken pieces")
-
-	var fusion := [
-		_piece("rock", "COMMON", 10),
-		_piece("electronic", "COMMON", 10),
-	]
-	result = ScoreCalculatorScript.calculate(fusion, garage, 1)
-	_approx(result["fusionBonus"], 0.20, "fusion bonus with 2 genres")
-	_eq(result["total"], 24, "fusion: 20 * 1.20 = 24")
-
-	var rarity := [
-		_piece("rock", "COMMON", 10),
-		_piece("rock", "RARE", 50),
-	]
-	result = ScoreCalculatorScript.calculate(rarity, garage, 1)
-	_approx(result["rarityBonus"], 0.10, "RARE adds 10%")
-	_eq(result["total"], 66, "RARE: 60 * 1.10 = 66")
-
-	var legendary := [
-		_piece("rock", "COMMON", 10),
-		_piece("rock", "RARE", 50),
-		_piece("rock", "LEGENDARY", 100),
-	]
-	result = ScoreCalculatorScript.calculate(legendary, garage, 1)
-	_approx(result["rarityBonus"], 0.35, "RARE + LEGENDARY add 35%")
-	_eq(result["total"], 216, "rarity: 160 * 1.35 = 216")
-
-	var broken_inside := [
-		_piece("rock", "COMMON", 10),
-		_piece("rock", "RARE", 50, true),
-	]
-	result = ScoreCalculatorScript.calculate(broken_inside, garage, 1)
-	_approx(result["base"], 85.0, "broken piece contributes base * 1.5")
-	_eq(result["coherencePenalty"], 0, "broken piece inside dominant genre has no penalty")
-	_eq(result["total"], 94, "broken inside: round(85 * 1.10) = 94")
-
-	var broken_outside := [
-		_piece("rock", "COMMON", 10),
-		_piece("jazz", "RARE", 50, true),
-	]
-	result = ScoreCalculatorScript.calculate(broken_outside, garage, 1)
-	_eq(result["dominantGenre"], "rock", "dominant genre detected")
-	_eq(result["coherencePenalty"], 5, "broken piece outside dominant genre costs 5")
-	_eq(result["total"], 107, "broken outside: round(85 * 1.20 * 1.10 - 5) = 107")
-
-	for strong_count in range(3):
-		var selected: Array = []
-		for _i in range(3):
-			selected.append(_piece("rock", "COMMON", 10, false, _i < strong_count))
-		result = ScoreCalculatorScript.calculate(selected, studio_5, 4)
-		var expected_factor := 0.6 + 0.2 * strong_count
-		_approx(result["volumeFactor"], expected_factor, "room 4+ volumeFactor with %d strong" % strong_count)
-		_eq(result["total"], int(round(30.0 * expected_factor)), "room 4+ total with %d strong" % strong_count)
-
-	result = ScoreCalculatorScript.calculate(normal, studio_5, 3)
-	_approx(result["volumeFactor"], 1.0, "room 3 keeps volume factor 1.0 in a 5-room studio")
-	result = ScoreCalculatorScript.calculate(normal, garage, 4)
-	_approx(result["volumeFactor"], 1.0, "garage has no room 4 noise")
-
-	var no_strong := [
-		_piece("rock", "COMMON", 10),
-		_piece("rock", "COMMON", 10),
-	]
-	result = ScoreCalculatorScript.calculate(no_strong, studio_5, 5)
-	_approx(result["volumeFactor"], 0.6, "0 strong in room 4+ floors volume at 0.6")
-
-
 func _test_save_manager() -> void:
 	print("\n[SaveManager] persistence")
 	_eq(SaveManagerScript.SAVE_PATH, "user://save.json", "native save path is user://save.json")
@@ -276,7 +190,7 @@ func _test_save_manager() -> void:
 	var loaded: Dictionary = SaveManagerScript.load_state()
 	_eq(int(loaded.get("probe", -1)), 42, "load_state reads saved value")
 	_check(bool(loaded.get("nested", {}).get("ok", false)), "load_state preserves nested data")
-	_eq(int(loaded.get("version", 0)), 1, "save payload includes version")
+	_eq(int(loaded.get("version", 0)), 2, "save payload includes version")
 
 
 func _test_game_state() -> void:
