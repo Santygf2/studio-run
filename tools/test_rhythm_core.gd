@@ -397,10 +397,23 @@ func _test_audio_director() -> void:
 
 	_check(backing.playing, "backing is playing")
 	_check(instrument.playing, "instrument stem is playing")
-	_check(backing.playback_type == AudioServer.PLAYBACK_TYPE_SAMPLE,
-		"backing uses PLAYBACK_TYPE_SAMPLE")
-	_check(instrument.playback_type == AudioServer.PLAYBACK_TYPE_SAMPLE,
-		"instrument uses PLAYBACK_TYPE_SAMPLE")
+	var expected_playback := (
+		AudioServer.PLAYBACK_TYPE_SAMPLE
+		if OS.has_feature("web")
+		else AudioServer.PLAYBACK_TYPE_STREAM
+	)
+	_check(backing.playback_type == expected_playback,
+		"backing uses %s" % (
+			"PLAYBACK_TYPE_SAMPLE" if OS.has_feature("web")
+			else "PLAYBACK_TYPE_STREAM"
+		))
+	_check(instrument.playback_type == expected_playback,
+		"instrument uses %s" % (
+			"PLAYBACK_TYPE_SAMPLE" if OS.has_feature("web")
+			else "PLAYBACK_TYPE_STREAM"
+		))
+	_approx(backing.volume_db, 0.0, 0.001, "backing starts at 0.0 dB")
+	_approx(instrument.volume_db, 0.0, 0.001, "instrument starts at 0.0 dB")
 	_check(backing.stream != null
 		and backing.stream.resource_path.ends_with("backing_jazz.ogg"),
 		"backing stream is backing_jazz.ogg")
@@ -437,6 +450,9 @@ func _test_audio_director() -> void:
 	instrument.stream = null
 	director.queue_free()
 	await process_frame
+	# Give the audio server a mix cycle to release the stream playbacks before
+	# the SceneTree exits (avoids the headless "resources still in use" noise).
+	await create_timer(0.2).timeout
 
 
 # ---------------------------------------------------------------------------

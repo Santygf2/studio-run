@@ -1,13 +1,21 @@
 extends Node
 
 ## Global progression and collection state. Registered as the `GameState` autoload.
+##
+## Guitar Flash Edition: the collection is made of 12 electric guitars and the
+## progression is driven by the 6-song setlist. The original save key, the
+## three real coupons and the RPG stats are preserved. Version-2/3 saves are
+## sanitised on load: obsolete piece ids are dropped and the starter guitar is
+## always unlocked.
 
-const SAVE_VERSION := 2
+const SAVE_VERSION := 3
 const MAX_LEVEL := 10
 const BASE_SLOTS := 5
 const MAX_SLOTS := 6
-const COLLECTION_TOTAL := 20
-const HALF_COLLECTION := 10
+const COLLECTION_TOTAL := 12
+const HALF_COLLECTION := 6
+
+const STARTER_PIECE_ID := "squier_tele_butterscotch"
 
 ## Fase 3B RPG stats. Every piece starts at level 1 and can reach level 10.
 const STAT_NAMES := ["style", "sound", "ease", "precision"]
@@ -39,6 +47,15 @@ const COUPON_HALF := "STUDIO-HALF-20"
 
 const STUDIOS_PATH := "res://data/studios.json"
 const PIECES_PATH := "res://data/pieces.json"
+const SONGS_PATH := "res://data/songs.json"
+
+## Difficulty score multipliers used by the star thresholds.
+const DIFFICULTY_STAR_FACTOR := {
+	"easy": 0.55,
+	"normal": 1.0,
+	"hard": 1.4,
+	"expert": 1.9,
+}
 
 const SaveManagerScript = preload("res://scripts/core/SaveManager.gd")
 
@@ -52,9 +69,15 @@ var unlocked_coupons: Array[String] = []
 var coins: int = 0
 ## piece_id -> {"style": int, "sound": int, "ease": int, "precision": int}
 var piece_stats: Dictionary = {}
+## Songs unlocked with coins (unlockCost > 0).
+var unlocked_songs: Array[String] = []
+## song_id -> { difficulty: best_stars (0..3) }
+var song_stars: Dictionary = {}
 
 var _pieces_by_id: Dictionary = {}
 var _studios_by_id: Dictionary = {}
+var _songs_by_id: Dictionary = {}
+var _song_order: Array[String] = []
 
 
 func _ready() -> void:
@@ -66,25 +89,30 @@ func load_state() -> void:
 	_ensure_catalogs_loaded()
 	var data: Dictionary = SaveManagerScript.load_state()
 	if data.is_empty():
+		_ensure_starter_piece()
 		return
 	load_from_dict(data)
 
 
-## Applies a save payload in memory (no disk access). Missing Fase 3B fields
-## fall back to their defaults so version-1 saves remain playable.
+## Applies a save payload in memory (no disk access). Missing fields fall back
+## to their defaults so old saves remain playable.
 func load_from_dict(data: Dictionary) -> void:
 	_ensure_catalogs_loaded()
 	if data.is_empty():
+		_ensure_starter_piece()
 		return
 	xp = maxi(0, int(data.get("xp", 0)))
 	level = _level_from_xp(xp)
 	total_score = maxi(0, int(data.get("totalScore", 0)))
 	runs_completed = maxi(0, int(data.get("runsCompleted", 0)))
 	onboarding_completed = bool(data.get("onboardingCompleted", false))
-	pieces_collected = _string_array(data.get("piecesCollected", []))
+	pieces_collected = _sanitize_piece_ids(data.get("piecesCollected", []))
 	unlocked_coupons = _string_array(data.get("unlockedCoupons", []))
 	coins = maxi(0, int(data.get("coins", 0)))
 	piece_stats = _sanitize_piece_stats(data.get("pieceStats", {}))
+	unlocked_songs = _sanitize_unlocked_songs(data.get("unlockedSongs", []))
+	song_stars = _sanitize_song_stars(data.get("songStars", {}))
+	_ensure_starter_piece()
 	_reconcile_coupons()
 
 
@@ -94,6 +122,8 @@ func save_state() -> bool:
 
 func reset_progress(persist: bool = false) -> void:
 	_reset_in_memory()
+	_ensure_catalogs_loaded()
+	_ensure_starter_piece()
 	if persist:
 		save_state()
 
@@ -110,6 +140,8 @@ func to_dict() -> Dictionary:
 		"unlockedCoupons": Array(unlocked_coupons),
 		"coins": coins,
 		"pieceStats": piece_stats.duplicate(true),
+		"unlockedSongs": Array(unlocked_songs),
+		"songStars": song_stars.duplicate(true),
 	}
 
 
@@ -184,6 +216,15 @@ func get_piece(piece_id: String) -> Dictionary:
 	return (_pieces_by_id.get(piece_id, {}) as Dictionary).duplicate(true)
 
 
+func get_pieces() -> Array:
+	_ensure_catalogs_loaded()
+	var result: Array = []
+	for piece: Variant in _read_json_array(PIECES_PATH):
+		if piece is Dictionary:
+			result.append((piece as Dictionary).duplicate(true))
+	return result
+
+
 func collect_piece(piece: Dictionary, persist: bool = true) -> Dictionary:
 	var is_new := false
 	var piece_id := str(piece.get("id", ""))
@@ -199,6 +240,172 @@ func collect_piece(piece: Dictionary, persist: bool = true) -> Dictionary:
 		"isNew": is_new,
 		"coupons": newly_unlocked,
 		"totalCollected": pieces_collected.size(),
+	}
+
+
+# ---------------------------------------------------------------------------
+# Setlist: songs, star records and song rewards
+# ---------------------------------------------------------------------------
+
+func get_songs() -> Array:
+	_ensure_catalogs_loaded()
+	var result: Array = []
+	for song_id: String in _song_order:
+		var song: Dictionary = _songs_by_id.get(song_id, {})
+		if not song.is_empty():
+			result.append(song.duplicate(true))
+	return result
+
+
+func get_song(song_id: String) -> Dictionary:
+	_ensure_catalogs_loaded()
+	return (_songs_by_id.get(song_id, {}) as Dictionary).duplicate(true)
+
+
+func get_song_ids() -> Array[String]:
+	_ensure_catalogs_loaded()
+	return _song_order.duplicate()
+
+
+func is_song_unlocked(song_id: String) -> bool:
+	_ensure_catalogs_loaded()
+	var song: Dictionary = _songs_by_id.get(song_id, {})
+	if song.is_empty():
+		return false
+	if level < int(song.get("unlockLevel", 1)):
+		return false
+	var cost := int(song.get("unlockCost", 0))
+	if cost <= 0:
+		return true
+	return unlocked_songs.has(song_id)
+
+
+## Buys a coin-locked song. Returns `{ok, reason, coins, songId}`.
+func unlock_song(song_id: String) -> Dictionary:
+	_ensure_catalogs_loaded()
+	var result := {
+		"ok": false,
+		"reason": "",
+		"songId": song_id,
+		"coins": coins,
+		"cost": 0,
+	}
+	var song: Dictionary = _songs_by_id.get(song_id, {})
+	if song.is_empty():
+		result["reason"] = "unknown_song"
+		return result
+	if unlocked_songs.has(song_id) or int(song.get("unlockCost", 0)) <= 0:
+		result["ok"] = true
+		result["reason"] = "already_unlocked"
+		return result
+	if level < int(song.get("unlockLevel", 1)):
+		result["reason"] = "level"
+		return result
+	var cost := int(song.get("unlockCost", 0))
+	result["cost"] = cost
+	if coins < cost:
+		result["reason"] = "insufficient_coins"
+		return result
+	coins -= cost
+	unlocked_songs.append(song_id)
+	save_state()
+	result["ok"] = true
+	result["reason"] = "unlocked"
+	result["coins"] = coins
+	return result
+
+
+func get_song_stars(song_id: String, difficulty: String) -> int:
+	var per_song: Variant = song_stars.get(song_id, {})
+	if not per_song is Dictionary:
+		return 0
+	return clampi(int((per_song as Dictionary).get(difficulty, 0)), 0, 3)
+
+
+func get_best_song_stars(song_id: String) -> int:
+	var per_song: Variant = song_stars.get(song_id, {})
+	if not per_song is Dictionary:
+		return 0
+	var best := 0
+	for value: Variant in (per_song as Dictionary).values():
+		best = maxi(best, clampi(int(value), 0, 3))
+	return best
+
+
+## Per-song thresholds scaled by difficulty. Returns [1 star, 2 stars, 3 stars].
+func get_star_thresholds(song_id: String, difficulty: String) -> Array:
+	var song: Dictionary = get_song(song_id)
+	var raw: Variant = song.get("starThresholds", [16000, 34000, 58000])
+	var factor := float(DIFFICULTY_STAR_FACTOR.get(difficulty, 1.0))
+	var result: Array = []
+	if raw is Array:
+		for value: Variant in raw:
+			result.append(float(value) * factor)
+	if result.is_empty():
+		result = [16000.0 * factor, 34000.0 * factor, 58000.0 * factor]
+	return result
+
+
+func compute_stars(score: int, song_id: String, difficulty: String) -> int:
+	var thresholds: Array = get_star_thresholds(song_id, difficulty)
+	var stars := 0
+	for index in range(thresholds.size()):
+		if score >= int(round(float(thresholds[index]))):
+			stars = index + 1
+	return clampi(stars, 0, 3)
+
+
+## Applies a finished song: score, coins, XP, best stars and the reward guitar.
+func record_song_result(song_id: String, difficulty: String,
+		score: int, stars: int) -> Dictionary:
+	var previous_level := level
+	var per_song: Variant = song_stars.get(song_id, {})
+	if not per_song is Dictionary:
+		per_song = {}
+	var previous_stars := clampi(int((per_song as Dictionary).get(difficulty, 0)), 0, 3)
+	var final_stars := clampi(maxi(stars, previous_stars), 0, 3)
+	(per_song as Dictionary)[difficulty] = final_stars
+	song_stars[song_id] = per_song
+
+	total_score = maxi(0, total_score + maxi(0, score))
+	runs_completed += 1
+	var coins_gained := maxi(0, int(round(float(score) / COINS_PER_SCORE)))
+	coins += coins_gained
+	var xp_gained := maxi(0, int(round(float(score) / 10.0)))
+	add_xp(xp_gained)
+
+	var new_pieces: Array[String] = []
+	var new_coupons: Array[String] = []
+	if final_stars >= 1:
+		var song: Dictionary = get_song(song_id)
+		var reward_id := str(song.get("rewardPieceId", ""))
+		if not reward_id.is_empty() and not pieces_collected.has(reward_id):
+			var piece: Dictionary = get_piece(reward_id)
+			if not piece.is_empty():
+				var collect := collect_piece(piece, false)
+				if bool(collect.get("isNew", false)):
+					new_pieces.append(reward_id)
+				for code: Variant in collect.get("coupons", []):
+					var code_text := str(code)
+					if not new_coupons.has(code_text):
+						new_coupons.append(code_text)
+
+	save_state()
+	return {
+		"songId": song_id,
+		"difficulty": difficulty,
+		"score": score,
+		"stars": final_stars,
+		"previousStars": previous_stars,
+		"isNewBest": final_stars > previous_stars,
+		"xpGained": xp_gained,
+		"coinsGained": coins_gained,
+		"coins": coins,
+		"level": level,
+		"leveledUp": level > previous_level,
+		"newPieces": new_pieces,
+		"newCoupons": new_coupons,
+		"totalScore": total_score,
 	}
 
 
@@ -379,6 +586,8 @@ func _reset_in_memory() -> void:
 	unlocked_coupons.clear()
 	coins = 0
 	piece_stats.clear()
+	unlocked_songs.clear()
+	song_stars.clear()
 
 
 func _level_from_xp(value: int) -> int:
@@ -420,6 +629,13 @@ func _reconcile_coupons() -> void:
 		_unlock_coupon(COUPON_HALF)
 
 
+func _ensure_starter_piece() -> void:
+	if not _pieces_by_id.has(STARTER_PIECE_ID):
+		return
+	if not pieces_collected.has(STARTER_PIECE_ID):
+		pieces_collected.append(STARTER_PIECE_ID)
+
+
 func _ensure_catalogs_loaded() -> void:
 	if _pieces_by_id.is_empty():
 		for item: Variant in _read_json_array(PIECES_PATH):
@@ -429,6 +645,17 @@ func _ensure_catalogs_loaded() -> void:
 		for item: Variant in _read_json_array(STUDIOS_PATH):
 			if item is Dictionary:
 				_studios_by_id[str(item.get("id", ""))] = item
+	if _songs_by_id.is_empty():
+		_song_order.clear()
+		for item: Variant in _read_json_array(SONGS_PATH):
+			if not item is Dictionary:
+				continue
+			var song: Dictionary = item
+			var song_id := str(song.get("songId", ""))
+			if song_id.is_empty():
+				continue
+			_songs_by_id[song_id] = song
+			_song_order.append(song_id)
 
 
 func _read_json_array(path: String) -> Array:
@@ -472,4 +699,53 @@ func _sanitize_piece_stats(value: Variant) -> Dictionary:
 				STAT_MAX
 			)
 		result[str(piece_id)] = stats
+	return result
+
+
+## Drops obsolete ids from old saves and guarantees the starter guitar.
+func _sanitize_piece_ids(value: Variant) -> Array[String]:
+	var result: Array[String] = []
+	if value is Array:
+		for item: Variant in value:
+			var piece_id := str(item)
+			if _pieces_by_id.has(piece_id) and not result.has(piece_id):
+				result.append(piece_id)
+	if _pieces_by_id.has(STARTER_PIECE_ID) and not result.has(STARTER_PIECE_ID):
+		result.append(STARTER_PIECE_ID)
+	return result
+
+
+func _sanitize_unlocked_songs(value: Variant) -> Array[String]:
+	var result: Array[String] = []
+	if value is Array:
+		for item: Variant in value:
+			var song_id := str(item)
+			if _songs_by_id.has(song_id) and not result.has(song_id):
+				result.append(song_id)
+	return result
+
+
+func _sanitize_song_stars(value: Variant) -> Dictionary:
+	var result: Dictionary = {}
+	if not value is Dictionary:
+		return result
+	for song_id: Variant in (value as Dictionary).keys():
+		var song_id_text := str(song_id)
+		if not _songs_by_id.has(song_id_text):
+			continue
+		var raw: Variant = (value as Dictionary)[song_id]
+		if not raw is Dictionary:
+			continue
+		var song: Dictionary = _songs_by_id[song_id_text]
+		var difficulties: Variant = song.get("difficulties", [])
+		var per_song: Dictionary = {}
+		for difficulty: Variant in (raw as Dictionary).keys():
+			var difficulty_text := str(difficulty)
+			if not difficulties is Array or not (difficulties as Array).has(difficulty_text):
+				continue
+			per_song[difficulty_text] = clampi(
+				int((raw as Dictionary)[difficulty]), 0, 3
+			)
+		if not per_song.is_empty():
+			result[song_id_text] = per_song
 	return result

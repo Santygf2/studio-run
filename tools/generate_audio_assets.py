@@ -1,33 +1,22 @@
 #!/usr/bin/env python3
-"""Generate the Fase 3B backing tracks, instrument stems and beatmaps.
+"""Generate the Studio Run: Guitar Flash Edition soundtrack.
 
-Everything is synthesised from scratch with the Python standard library
-(``math``/``random``/``wave``/``struct``/``array``) and encoded to OGG/Vorbis
-with ``ffmpeg -c:a libvorbis -q:a 3``.
+Everything is synthesised from scratch with the Python standard library and
+encoded to OGG/Vorbis with ``ffmpeg -c:a libvorbis -q:a 3``.
 
 Audio spec
 ----------
-Three 8-bar loops, 4/4:
+Six original rock loops (4/4). Each loop lasts 25-35 s and is written twice:
 
-==================  =====  ===========  ==============
-genre               BPM    beats        duration
-==================  =====  ===========  ==============
-rock                 96    32           20.000 s
-jazz                112    32           17.142857 s
-electronic          128    32           15.000 s
-==================  =====  ===========  ==============
+* ``assets/audio/songs/backing_<songId>.ogg`` — rock drums + picked bass +
+  distorted rhythm power chords.
+* ``assets/audio/songs/lead_<songId>.ogg`` — thick distorted lead guitar with
+  pinch harmonics, vibrato on long notes and a short slapback delay.
 
-For every genre the generator writes:
+For each song and difficulty a millisecond-accurate beatmap is written to
+``data/beatmaps/<songId>_<difficulty>.json``:
 
-* ``assets/audio/backing/backing_<genre>.ogg`` — full band bed.
-* ``assets/audio/stems/<genre>/{drums,bass,guitar,keys}.ogg`` — 4 instrument
-  stems with the exact duration of the backing track.
-* ``data/beatmaps/<genre>_<instrument>.json`` — notes generated from the very
-  same event timestamps used by the synthesiser:
-  ``{ bpm, loopDuration, notes: [{ time, lane, duration }] }``.
-
-The same 15 OGG files are copied flat to
-``../mansion-instrumental/public/studio-run/audio/`` for the web build.
+``{ bpm, loopDuration, notes: [{ time, lane, duration }] }``
 
 Usage:
     python3 tools/generate_audio_assets.py
@@ -52,72 +41,103 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 AUDIO_DIR = ROOT / "assets" / "audio"
-BACKING_DIR = AUDIO_DIR / "backing"
-STEMS_DIR = AUDIO_DIR / "stems"
+SONGS_DIR = AUDIO_DIR / "songs"
+LEGACY_BACKING_DIR = AUDIO_DIR / "backing"
+LEGACY_STEMS_DIR = AUDIO_DIR / "stems"
 BEATMAP_DIR = ROOT / "data" / "beatmaps"
-WEB_AUDIO_DIR = (
-    ROOT.parent / "mansion-instrumental" / "public" / "studio-run" / "audio"
+WEB_SONGS_DIR = (
+    ROOT.parent / "mansion-instrumental" / "public" / "studio-run" / "audio" / "songs"
 )
+WEB_AUDIO_ROOT = ROOT.parent / "mansion-instrumental" / "public" / "studio-run" / "audio"
 
 SR = 44100
-BARS = 8
 BEATS_PER_BAR = 4
-TOTAL_BEATS = BARS * BEATS_PER_BAR
 FADE_SECONDS = 0.005
 STEM_PEAK = 0.92
-INSTRUMENTS = ("drums", "bass", "guitar", "keys")
 TWO_PI = 2.0 * math.pi
+DIFFICULTIES = ("easy", "normal", "hard", "expert")
 
-# ---------------------------------------------------------------------------
-# Harmony (one chord per bar, 8-bar loops)
-# ---------------------------------------------------------------------------
 
-ROCK_CHORDS = [
-    {"name": "Em", "root": 40, "tones": [52, 55, 59], "third": 3},
-    {"name": "G", "root": 43, "tones": [55, 59, 62], "third": 4},
-    {"name": "Am", "root": 45, "tones": [57, 60, 64], "third": 3},
-    {"name": "C", "root": 48, "tones": [60, 64, 67], "third": 4},
-    {"name": "Em", "root": 40, "tones": [52, 55, 59], "third": 3},
-    {"name": "G", "root": 43, "tones": [55, 59, 62], "third": 4},
-    {"name": "Am", "root": 45, "tones": [57, 60, 64], "third": 3},
-    {"name": "C", "root": 48, "tones": [60, 64, 67], "third": 4},
+def chord(root: int, third: int, fifth: int) -> dict:
+    """Small helper: chord root, third and fifth as MIDI numbers."""
+    return {
+        "root": root,
+        "third": root + third,
+        "fifth": root + fifth,
+        "tones": [root + 12, root + 12 + third, root + 12 + fifth],
+    }
+
+
+E_MINOR = chord(40, 3, 7)
+G_MAJOR = chord(43, 4, 7)
+A_MINOR = chord(45, 3, 7)
+B_MAJOR = chord(47, 4, 7)
+C_MAJOR = chord(36, 4, 7)
+D_MAJOR = chord(38, 4, 7)
+D5_ROOT = chord(38, 3, 7)
+A5_ROOT = chord(33, 4, 7)
+B5_MINOR = chord(35, 3, 7)
+FS_MINOR = chord(30, 3, 7)
+F_MAJOR = chord(41, 4, 7)
+
+SONGS = [
+    {
+        "id": "classic_rock",
+        "bpm": 112,
+        "bars": 16,
+        "style": "classic",
+        "difficulties": ("easy", "normal", "hard"),
+        "chords": [E_MINOR, G_MAJOR, A_MINOR, E_MINOR, E_MINOR, G_MAJOR, A_MINOR, B_MAJOR] * 2,
+    },
+    {
+        "id": "hotel_arpeggio",
+        "bpm": 80,
+        "bars": 10,
+        "style": "ballad",
+        "difficulties": ("easy", "normal", "hard"),
+        "chords": [A_MINOR, B_MAJOR, C_MAJOR, G_MAJOR, A_MINOR, B_MAJOR, E_MINOR, A_MINOR, B_MAJOR, G_MAJOR],
+    },
+    {
+        "id": "sweet_child",
+        "bpm": 125,
+        "bars": 16,
+        "style": "sweet",
+        "difficulties": ("easy", "normal", "hard", "expert"),
+        "chords": [D_MAJOR, C_MAJOR, G_MAJOR, D_MAJOR] * 4,
+    },
+    {
+        "id": "thunder_riff",
+        "bpm": 134,
+        "bars": 16,
+        "style": "tapping",
+        "difficulties": ("normal", "hard", "expert"),
+        "chords": [E_MINOR, C_MAJOR, G_MAJOR, D_MAJOR] * 4,
+    },
+    {
+        "id": "master_riffs",
+        "bpm": 145,
+        "bars": 16,
+        "style": "metal",
+        "difficulties": ("normal", "hard", "expert"),
+        "chords": [E_MINOR, F_MAJOR, G_MAJOR, E_MINOR] * 4,
+    },
+    {
+        "id": "canon_rock",
+        "bpm": 130,
+        "bars": 16,
+        "style": "neoclassical",
+        "difficulties": ("normal", "hard", "expert"),
+        "chords": [D_MAJOR, A5_ROOT, B5_MINOR, FS_MINOR, G_MAJOR, D_MAJOR, G_MAJOR, A5_ROOT] * 2,
+    },
 ]
-
-JAZZ_CHORDS = [
-    {"name": "Dm7", "root": 38, "tones": [53, 57, 60, 64], "third": 3},
-    {"name": "G7", "root": 43, "tones": [53, 57, 59, 62], "third": 4},
-    {"name": "Cmaj7", "root": 48, "tones": [52, 55, 59, 62], "third": 4},
-    {"name": "Cmaj7", "root": 48, "tones": [52, 55, 59, 62], "third": 4},
-    {"name": "Dm7", "root": 38, "tones": [53, 57, 60, 64], "third": 3},
-    {"name": "G7", "root": 43, "tones": [53, 57, 59, 62], "third": 4},
-    {"name": "Cmaj7", "root": 48, "tones": [52, 55, 59, 62], "third": 4},
-    {"name": "Cmaj7", "root": 48, "tones": [52, 55, 59, 62], "third": 4},
-]
-
-ELECTRONIC_CHORDS = [
-    {"name": "Am", "root": 45, "tones": [57, 60, 64], "third": 3},
-    {"name": "F", "root": 41, "tones": [53, 57, 60], "third": 4},
-    {"name": "C", "root": 48, "tones": [55, 60, 64], "third": 4},
-    {"name": "G", "root": 43, "tones": [55, 59, 62], "third": 4},
-    {"name": "Am", "root": 45, "tones": [57, 60, 64], "third": 3},
-    {"name": "F", "root": 41, "tones": [53, 57, 60], "third": 4},
-    {"name": "C", "root": 48, "tones": [55, 60, 64], "third": 4},
-    {"name": "G", "root": 43, "tones": [55, 59, 62], "third": 4},
-]
-
-GENRES = {
-    "rock": {"bpm": 96, "chords": ROCK_CHORDS},
-    "jazz": {"bpm": 112, "chords": JAZZ_CHORDS},
-    "electronic": {"bpm": 128, "chords": ELECTRONIC_CHORDS},
-}
 
 
 def beat_duration(bpm: float) -> float:
     return 60.0 / float(bpm)
 
 
-def loop_duration(bpm: float) -> float:
-    return TOTAL_BEATS * beat_duration(bpm)
+def loop_duration(song: dict) -> float:
+    return song["bars"] * BEATS_PER_BAR * beat_duration(song["bpm"])
 
 
 def midi_to_freq(note: int) -> float:
@@ -133,161 +153,228 @@ def make_noise(count: int, seed: int = 0xC0FFEE) -> array.array:
     return array.array("d", (rng.uniform(-1.0, 1.0) for _ in range(count)))
 
 
+NOISE = make_noise(int(24 * SR) + SR)
+
+
 # ---------------------------------------------------------------------------
 # Event model
 # ---------------------------------------------------------------------------
 
 def add_event(events: list[dict], bpm: float, start_beat: float, dur_beats: float,
-              note: int, velocity: float, lane: int, kind: str) -> None:
+              note: int, velocity: float, lane: int, kind: str,
+              accent: bool = False) -> None:
     events.append({
         "time": round(start_beat * beat_duration(bpm), 6),
         "duration": round(dur_beats * beat_duration(bpm), 6),
+        "dur_beats": float(dur_beats),
         "note": int(note),
         "vel": float(velocity),
         "lane": int(lane) % 4,
         "kind": kind,
+        "accent": bool(accent),
     })
 
 
-def build_events(genre: str, instrument: str) -> list[dict]:
-    spec = GENRES[genre]
-    bpm = float(spec["bpm"])
-    chords: list[dict] = spec["chords"]
+def _lead_scale(chord_data: dict, style: str) -> list[int]:
+    root = int(chord_data["root"]) + 24
+    third = int(chord_data["third"])
+    fifth = int(chord_data["fifth"])
+    if style == "metal":
+        return [root, root + 1, root + 7, root + 12, root + 13, root + 19]
+    if style == "neoclassical":
+        return [
+            root, root + 2, root + 3, root + 5, root + 7, root + 8,
+            root + 10, root + 12, root + 14, root + 15,
+        ]
+    if third == root + 15:
+        # Minor colour: minor pentatonic + blue note.
+        return [root, root + 3, root + 5, root + 7, root + 10, root + 12, root + 15]
+    return [root, root + 2, root + 4, root + 7, root + 9, root + 12, root + 14]
+
+
+def build_lead_events(song: dict) -> list[dict]:
+    bpm = float(song["bpm"])
+    style = str(song["style"])
     events: list[dict] = []
-
-    for bar in range(BARS):
+    index = 0
+    for bar in range(int(song["bars"])):
         b = bar * 4.0
-        chord = chords[bar]
-        root = int(chord["root"])
-        tones = chord["tones"]
+        chord_data = song["chords"][bar % len(song["chords"])]
+        scale = _lead_scale(chord_data, style)
 
-        if instrument == "drums":
-            if genre == "rock":
-                if bar % 4 == 0:
-                    add_event(events, bpm, b, 1.5, 49, 0.55, 3, "crash")
-                add_event(events, bpm, b, 0.12, 36, 0.95, 0, "kick")
-                add_event(events, bpm, b + 2.0, 0.12, 36, 0.88, 0, "kick")
-                if bar % 2 == 1:
-                    add_event(events, bpm, b + 2.75, 0.10, 36, 0.65, 0, "kick")
-                add_event(events, bpm, b + 1.0, 0.16, 38, 0.85, 1, "snare")
-                add_event(events, bpm, b + 3.0, 0.16, 38, 0.92, 1, "snare")
-                for hit in range(8):
-                    add_event(events, bpm, b + hit * 0.5, 0.06, 42,
-                              0.58 if hit % 2 == 0 else 0.42, 2, "hat")
-            elif genre == "jazz":
-                if bar % 4 == 0:
-                    add_event(events, bpm, b, 1.0, 49, 0.45, 3, "crash")
-                add_event(events, bpm, b, 0.10, 36, 0.50, 0, "kick")
-                add_event(events, bpm, b + 2.667, 0.10, 36, 0.42, 0, "kick")
-                add_event(events, bpm, b + 1.0, 0.08, 42, 0.32, 3, "hat")
-                add_event(events, bpm, b + 3.0, 0.08, 42, 0.30, 3, "hat")
-                for offset in (0.0, 0.667, 1.0, 1.667, 2.0, 2.667, 3.0, 3.667):
-                    add_event(events, bpm, b + offset, 0.22, 51, 0.42,
-                              2, "ride")
-                if bar % 2 == 0:
-                    add_event(events, bpm, b + 1.333, 0.12, 38, 0.48, 1, "snare")
-                    add_event(events, bpm, b + 3.333, 0.12, 38, 0.42, 1, "snare")
-                else:
-                    add_event(events, bpm, b + 2.333, 0.12, 38, 0.46, 1, "snare")
-            else:  # electronic
-                if bar % 4 == 0:
-                    add_event(events, bpm, b, 2.0, 49, 0.60, 3, "crash")
-                for beat in range(4):
-                    add_event(events, bpm, b + beat, 0.12, 36, 0.96, 0, "kick")
-                add_event(events, bpm, b + 1.0, 0.14, 39, 0.72, 1, "clap")
-                add_event(events, bpm, b + 3.0, 0.14, 39, 0.76, 1, "clap")
-                for offset in (0.5, 1.5, 2.5, 3.5):
-                    add_event(events, bpm, b + offset, 0.06, 42, 0.46, 2, "hat")
-                add_event(events, bpm, b + 3.75, 0.25, 46, 0.30, 3, "openhat")
-            continue
+        if style == "classic":
+            pattern = (
+                (0.00, 0, 0.44, True), (0.50, 0, 0.38, False),
+                (1.00, 0, 0.40, False), (1.50, 1, 0.38, False),
+                (2.00, 2, 0.44, True), (2.50, 2, 0.38, False),
+                (3.00, 3, 0.38, False), (3.50, 4, 0.34, False),
+            )
+        elif style == "ballad":
+            pattern = (
+                (0.00, 0, 0.46, True), (0.50, 2, 0.44, False),
+                (1.00, 4, 0.44, False), (1.50, 2, 0.44, False),
+                (2.00, 1, 0.90, True), (3.00, 3, 0.44, False),
+                (3.50, 2, 0.44, False),
+            )
+        elif style == "sweet":
+            pattern = (
+                (0.00, 0, 0.20, True), (0.25, 2, 0.18, False),
+                (0.50, 4, 0.18, False), (0.75, 2, 0.18, False),
+                (1.00, 1, 0.20, False), (1.25, 3, 0.18, False),
+                (1.50, 5, 0.18, False), (1.75, 3, 0.18, False),
+                (2.00, 2, 0.42, True), (2.50, 4, 0.18, False),
+                (2.75, 5, 0.18, False), (3.00, 3, 0.18, False),
+                (3.25, 2, 0.18, False), (3.50, 1, 0.18, False),
+                (3.75, 0, 0.18, False),
+            )
+        elif style == "tapping":
+            pattern = (
+                (0.00, 5, 0.20, True), (0.25, 4, 0.16, False),
+                (0.50, 5, 0.16, False), (0.75, 6, 0.16, False),
+                (1.00, 4, 0.34, True), (1.50, 5, 0.16, False),
+                (1.75, 4, 0.16, False), (2.00, 3, 0.20, False),
+                (2.25, 4, 0.16, False), (2.50, 5, 0.16, False),
+                (2.75, 4, 0.16, False), (3.00, 2, 0.44, True),
+                (3.50, 3, 0.16, False), (3.75, 4, 0.16, False),
+            )
+        elif style == "metal":
+            pattern = (
+                (0.00, 0, 0.16, True), (0.25, 0, 0.12, False),
+                (0.50, 0, 0.12, False), (0.75, 1, 0.12, False),
+                (1.00, 0, 0.16, True), (1.25, 0, 0.12, False),
+                (1.50, 2, 0.12, False), (1.75, 0, 0.12, False),
+                (2.00, 0, 0.16, True), (2.25, 1, 0.12, False),
+                (2.50, 0, 0.12, False), (2.75, 2, 0.12, False),
+                (3.00, 3, 0.16, False), (3.25, 2, 0.12, False),
+                (3.50, 1, 0.12, False), (3.75, 0, 0.12, False),
+            )
+        else:  # neoclassical
+            pattern = []
+            indexes = (0, 2, 4, 6, 7, 6, 4, 2, 0, 2, 4, 6, 8, 6, 4, 2)
+            for step, scale_index in enumerate(indexes):
+                accent = step % 4 == 0
+                pattern.append((step * 0.25, scale_index, 0.20 if accent else 0.16, accent))
 
-        if instrument == "bass":
-            if genre == "rock":
-                add_event(events, bpm, b, 0.45, root, 0.92, 0, "bass")
-                add_event(events, bpm, b + 0.5, 0.40, root, 0.74, 0, "bass")
-                add_event(events, bpm, b + 1.0, 0.45, root + 7, 0.84, 2, "bass")
-                add_event(events, bpm, b + 1.5, 0.40, root, 0.74, 0, "bass")
-                add_event(events, bpm, b + 2.0, 0.45, root, 0.90, 0, "bass")
-                add_event(events, bpm, b + 2.5, 0.40, root + 7, 0.80, 2, "bass")
-                add_event(events, bpm, b + 3.0, 0.90, root, 0.90, 0, "bass")
-                add_event(events, bpm, b + 3.5, 0.40, root + 7, 0.72, 2, "bass")
-            elif genre == "jazz":
-                next_root = int(chords[(bar + 1) % BARS]["root"])
-                third = root + int(chord["third"])
-                fifth = root + 7
-                approach = next_root - 1 if next_root >= root else next_root + 1
-                for index, (note, lane) in enumerate((
-                    (root, 0), (third, 1), (fifth, 2), (approach, 3)
-                )):
-                    add_event(events, bpm, b + index, 0.90, note,
-                              0.82 - index * 0.03, lane, "bass")
-            else:  # electronic
-                add_event(events, bpm, b, 0.40, root, 0.94, 0, "bass")
-                add_event(events, bpm, b + 0.75, 0.25, root, 0.70, 0, "bass")
-                add_event(events, bpm, b + 1.5, 0.50, root + 7, 0.85, 2, "bass")
-                add_event(events, bpm, b + 2.0, 0.40, root, 0.90, 0, "bass")
-                add_event(events, bpm, b + 2.75, 0.25, root + 12, 0.70, 3, "bass")
-                add_event(events, bpm, b + 3.0, 1.00, root, 0.88, 0, "bass")
-            continue
-
-        if instrument == "guitar":
-            if genre == "rock":
-                add_event(events, bpm, b, 2.00, root + 12, 0.90, 0, "guitar")
-                add_event(events, bpm, b + 0.02, 1.95, root + 19, 0.78, 1, "guitar")
-                add_event(events, bpm, b + 1.5, 0.50, root + 12, 0.82, 0, "guitar")
-                add_event(events, bpm, b + 1.52, 0.46, root + 19, 0.70, 1, "guitar")
-                add_event(events, bpm, b + 2.0, 0.50, root + 12, 0.86, 0, "guitar")
-                add_event(events, bpm, b + 2.02, 0.46, root + 19, 0.74, 1, "guitar")
-                add_event(events, bpm, b + 3.25, 0.75, root + 12, 0.90, 0, "guitar")
-                add_event(events, bpm, b + 3.27, 0.72, root + 19, 0.78, 1, "guitar")
-            elif genre == "jazz":
-                for offset, duration in ((0.0, 1.20), (1.5, 0.80),
-                                         (2.5, 1.00), (3.333, 0.50)):
-                    for index, tone in enumerate(tones[:3]):
-                        add_event(events, bpm, b + offset + index * 0.015,
-                                  duration, tone, 0.62 - index * 0.05,
-                                  index, "guitar")
-            else:  # electronic
-                arp = (0.0, 0.25, 0.75, 1.0, 1.25, 1.75, 2.0, 2.25, 3.0, 3.25)
-                for index, offset in enumerate(arp):
-                    tone = tones[index % len(tones)]
-                    add_event(events, bpm, b + offset, 0.20, tone,
-                              0.72 - (index % 3) * 0.06, index % 4, "guitar")
-                for index, tone in enumerate(tones[:3]):
-                    add_event(events, bpm, b + 2.5 + index * 0.012, 1.50, tone,
-                              0.55, index, "guitar")
-            continue
-
-        # keys
-        if genre == "rock":
-            for index, tone in enumerate(tones[:3]):
-                add_event(events, bpm, b, 1.90, tone, 0.56, index, "keys")
-                add_event(events, bpm, b + 2.0, 1.60, tone, 0.50, index, "keys")
-        elif genre == "jazz":
-            for offset, duration in ((0.0, 2.2), (1.333, 0.8),
-                                     (2.5, 1.4), (3.166, 0.6)):
-                for index, tone in enumerate(tones[:4]):
-                    add_event(events, bpm, b + offset + index * 0.012,
-                              duration, tone, 0.54 - index * 0.04,
-                              index, "keys")
-        else:  # electronic
-            for index, tone in enumerate(tones[:3]):
-                add_event(events, bpm, b, 3.50, tone, 0.50, index, "keys")
-            for offset in (0.5, 1.5, 2.5):
-                for index, tone in enumerate(tones[:3]):
-                    add_event(events, bpm, b + offset, 0.35, tone,
-                              0.60 - index * 0.05, index, "keys")
+        for offset, scale_index, dur, accent in pattern:
+            note = scale[scale_index % len(scale)]
+            lane = (note + index) % 4
+            add_event(events, bpm, b + offset, dur, note,
+                      0.92 if accent else 0.74, lane, "lead", accent)
+            index += 1
 
     events.sort(key=lambda event: (event["time"], event["lane"]))
+    return events
+
+
+def build_drums(song: dict) -> list[dict]:
+    bpm = float(song["bpm"])
+    style = str(song["style"])
+    events: list[dict] = []
+    for bar in range(int(song["bars"])):
+        b = bar * 4.0
+        if bar % 4 == 0:
+            add_event(events, bpm, b, 1.4, 49, 0.62, 3, "crash")
+        if style == "ballad":
+            add_event(events, bpm, b, 0.12, 36, 0.86, 0, "kick")
+            add_event(events, bpm, b + 2.5, 0.12, 36, 0.72, 0, "kick")
+            add_event(events, bpm, b + 2.0, 0.16, 38, 0.82, 1, "snare")
+            for beat in range(4):
+                add_event(events, bpm, b + beat, 0.08, 42, 0.40, 2, "hat")
+            for offset in (0.0, 0.667, 1.333, 2.0, 2.667, 3.333):
+                add_event(events, bpm, b + offset, 0.20, 51, 0.34, 3, "ride")
+        elif style == "metal":
+            for beat in (0.0, 0.5, 1.0, 2.0, 2.5, 3.0, 3.5):
+                add_event(events, bpm, b + beat, 0.10, 36, 0.96, 0, "kick")
+            add_event(events, bpm, b + 1.0, 0.14, 38, 0.92, 1, "snare")
+            add_event(events, bpm, b + 3.0, 0.14, 38, 0.95, 1, "snare")
+            for step in range(8):
+                add_event(events, bpm, b + step * 0.5, 0.05, 42,
+                          0.52 if step % 2 == 0 else 0.38, 2, "hat")
+        elif style == "tapping":
+            for beat in (0.0, 0.5, 1.0, 2.0, 2.5, 3.0):
+                add_event(events, bpm, b + beat, 0.10, 36, 0.94, 0, "kick")
+            add_event(events, bpm, b + 1.0, 0.14, 38, 0.90, 1, "snare")
+            add_event(events, bpm, b + 3.0, 0.14, 38, 0.94, 1, "snare")
+            for step in range(8):
+                add_event(events, bpm, b + step * 0.5, 0.05, 42,
+                          0.50 if step % 2 == 0 else 0.36, 2, "hat")
+        else:  # classic / sweet / neoclassical rock
+            add_event(events, bpm, b, 0.12, 36, 0.94, 0, "kick")
+            add_event(events, bpm, b + 2.0, 0.12, 36, 0.88, 0, "kick")
+            if bar % 2 == 1:
+                add_event(events, bpm, b + 2.75, 0.10, 36, 0.66, 0, "kick")
+            add_event(events, bpm, b + 1.0, 0.16, 38, 0.86, 1, "snare")
+            add_event(events, bpm, b + 3.0, 0.16, 38, 0.92, 1, "snare")
+            for step in range(8):
+                add_event(events, bpm, b + step * 0.5, 0.05, 42,
+                          0.54 if step % 2 == 0 else 0.40, 2, "hat")
+    return events
+
+
+def build_bass(song: dict) -> list[dict]:
+    bpm = float(song["bpm"])
+    style = str(song["style"])
+    events: list[dict] = []
+    for bar in range(int(song["bars"])):
+        b = bar * 4.0
+        root = int(song["chords"][bar % len(song["chords"])]["root"])
+        fifth = root + 7
+        if style == "ballad":
+            pattern = ((0.0, root, 0.90, 0.90), (1.0, root, 0.90, 0.72),
+                       (2.0, fifth, 0.90, 0.78), (3.0, root, 0.90, 0.86))
+        elif style == "metal":
+            pattern = tuple(
+                (step * 0.5, root if step % 2 == 0 else fifth, 0.32,
+                 0.92 if step % 2 == 0 else 0.78)
+                for step in range(8)
+            )
+        elif style == "neoclassical":
+            pattern = tuple(
+                (step * 0.25, root if step < 4 else fifth, 0.20,
+                 0.88 if step % 4 == 0 else 0.70)
+                for step in range(16)
+            )
+        else:
+            pattern = ((0.0, root, 0.44, 0.94), (0.5, root, 0.38, 0.74),
+                       (1.0, fifth, 0.44, 0.84), (1.5, root, 0.38, 0.72),
+                       (2.0, root, 0.44, 0.92), (2.5, fifth, 0.38, 0.80),
+                       (3.0, root, 0.86, 0.90), (3.5, fifth, 0.36, 0.72))
+        for offset, note, dur, vel in pattern:
+            add_event(events, bpm, b + offset, dur, note, vel, 0, "bass")
+    return events
+
+
+def build_rhythm_guitar(song: dict) -> list[dict]:
+    bpm = float(song["bpm"])
+    style = str(song["style"])
+    events: list[dict] = []
+    for bar in range(int(song["bars"])):
+        b = bar * 4.0
+        data = song["chords"][bar % len(song["chords"])]
+        root = int(data["root"]) + 12
+        if style == "metal":
+            offsets = [step * 0.25 for step in range(16)]
+        elif style == "neoclassical":
+            offsets = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5]
+        elif style == "ballad":
+            offsets = [0.0, 2.0]
+        else:
+            offsets = [0.0, 1.5, 2.0, 3.25]
+        for step, offset in enumerate(offsets):
+            dur = 1.55 if style == "ballad" else (0.20 if style == "metal" else 0.46)
+            vel = 0.88 if step % 2 == 0 else 0.72
+            # A real power chord: root + fifth + octave.
+            add_event(events, bpm, b + offset, dur, root, vel, 0, "rhythm")
+            add_event(events, bpm, b + offset + 0.012, dur * 0.98,
+                      root + 7, vel * 0.82, 1, "rhythm")
+            add_event(events, bpm, b + offset + 0.024, dur * 0.96,
+                      root + 12, vel * 0.70, 2, "rhythm")
     return events
 
 
 # ---------------------------------------------------------------------------
 # DSP building blocks
 # ---------------------------------------------------------------------------
-
-NOISE = make_noise(int(22 * SR) + SR)
-
 
 def _fade_edges(buf: array.array, seconds: float = FADE_SECONDS) -> None:
     count = max(1, int(seconds * SR))
@@ -300,7 +387,6 @@ def _fade_edges(buf: array.array, seconds: float = FADE_SECONDS) -> None:
 
 
 def _prepare(raw: array.array, peak: float = STEM_PEAK) -> array.array:
-    """Return a copy normalised to ``peak`` with 5 ms edge fades."""
     out = array.array("d", raw)
     max_abs = 0.0
     for value in out:
@@ -334,7 +420,8 @@ def _encode_ogg(wav_path: Path, ogg_path: Path) -> None:
     ogg_path.parent.mkdir(parents=True, exist_ok=True)
     command = [
         "ffmpeg", "-y", "-loglevel", "error", "-i", str(wav_path),
-        "-map_metadata", "-1", "-c:a", "libvorbis", "-q:a", "3", str(ogg_path),
+        "-map_metadata", "-1", "-ac", "1", "-c:a", "libvorbis",
+        "-q:a", "3", str(ogg_path),
     ]
     subprocess.run(command, check=True)
 
@@ -351,10 +438,11 @@ def render_ogg(buf: array.array, ogg_path: Path, temp_dir: Path) -> int:
 # Drums
 # ---------------------------------------------------------------------------
 
-def _render_drums(events: list[dict], total_samples: int, genre: str) -> array.array:
+def _render_drums(events: list[dict], total_samples: int, style: str) -> array.array:
     out = zeros(total_samples)
-    rng = random.Random(0xD00D + (0 if genre == "rock" else 7 if genre == "jazz" else 13))
-    taper = {"rock": 1.0, "jazz": 0.72, "electronic": 1.15}[genre]
+    rng = random.Random(0xD00D + len(style))
+    # Rock drums are loud and punchy; the ballad is softer.
+    taper = 0.86 if style == "ballad" else 1.08 if style in ("metal", "tapping") else 1.0
 
     for event in events:
         start = int(round(event["time"] * SR))
@@ -367,57 +455,44 @@ def _render_drums(events: list[dict], total_samples: int, genre: str) -> array.a
         if kind == "kick":
             length = min(total_samples - start, int(0.34 * SR))
             phase = 0.0
-            prev = 0.0
             for i in range(length):
                 t = i / SR
-                freq = 45.0 + 95.0 * math.exp(-t / 0.045)
+                freq = 44.0 + 98.0 * math.exp(-t / 0.042)
                 phase += TWO_PI * freq / SR
-                amp = math.exp(-t / 0.115)
-                click = math.exp(-t / 0.0045) * NOISE[noise_offset + i] * 0.35
+                amp = math.exp(-t / 0.108)
+                click = math.exp(-t / 0.004) * NOISE[noise_offset + i] * 0.36
                 value = math.sin(phase) * amp + click
-                # Soft clip keeps the sub thump dense without crackling.
-                out[start + i] += math.tanh(value * 1.7) * velocity * 0.62
+                out[start + i] += math.tanh(value * 1.8) * velocity * 0.64
             continue
 
-        if kind in ("snare", "clap"):
+        if kind == "snare":
             length = min(total_samples - start, int(0.30 * SR))
             phase = 0.0
             prev_x = 0.0
             prev_y = 0.0
             for i in range(length):
                 t = i / SR
-                phase += TWO_PI * 190.0 / SR
+                phase += TWO_PI * 192.0 / SR
                 body = math.sin(phase + 0.45 * math.sin(TWO_PI * 287.0 * t))
-                body *= math.exp(-t / 0.095)
+                body *= math.exp(-t / 0.09)
                 x = NOISE[noise_offset + i]
-                hp = 0.965 * (prev_y + x - prev_x)
-                prev_x = x
-                prev_y = hp
-                noise = hp * math.exp(-t / (0.13 if kind == "clap" else 0.085))
-                if kind == "clap":
-                    noise *= 0.55 + 0.45 * math.sin(min(1.0, t / 0.02) * math.pi)
-                    value = 0.18 * body + 0.95 * noise
-                else:
-                    value = 0.55 * body + 0.85 * noise
-                out[start + i] += value * velocity * 0.55
+                high = 0.965 * (prev_y + x - prev_x)
+                prev_x, prev_y = x, high
+                noise = high * math.exp(-t / 0.082)
+                out[start + i] += (0.55 * body + 0.90 * noise) * velocity * 0.55
             continue
 
-        # hats / ride / crash: filtered noise + inharmonic metallic partials.
-        if kind in ("crash",):
+        if kind == "crash":
             length = min(total_samples - start, int(1.10 * SR))
             decay = 0.55
             cutoff = 0.55
-        elif kind in ("openhat",):
-            length = min(total_samples - start, int(0.55 * SR))
-            decay = 0.22
-            cutoff = 0.72
         elif kind == "ride":
-            length = min(total_samples - start, int(0.35 * SR))
+            length = min(total_samples - start, int(0.32 * SR))
             decay = 0.20
             cutoff = 0.60
-        else:
-            length = min(total_samples - start, int(0.10 * SR))
-            decay = 0.030
+        else:  # hi-hat
+            length = min(total_samples - start, int(0.09 * SR))
+            decay = 0.028
             cutoff = 0.80
 
         prev_x1 = prev_y1 = 0.0
@@ -426,20 +501,17 @@ def _render_drums(events: list[dict], total_samples: int, genre: str) -> array.a
         for i in range(length):
             t = i / SR
             x = NOISE[noise_offset + i]
-            # Two cascaded one-pole high-passes => bright, airy metal noise.
-            hp1 = cutoff * (prev_y1 + x - prev_x1)
-            prev_x1, prev_y1 = x, hp1
-            hp2 = 0.90 * (prev_y2 + hp1 - prev_x2)
-            prev_x2, prev_y2 = hp1, hp2
+            high1 = cutoff * (prev_y1 + x - prev_x1)
+            prev_x1, prev_y1 = x, high1
+            high2 = 0.90 * (prev_y2 + high1 - prev_x2)
+            prev_x2, prev_y2 = high1, high2
             metal = (
                 math.sin(TWO_PI * 5231.0 * t + phases[0])
                 + math.sin(TWO_PI * 6847.0 * t + phases[1])
                 + math.sin(TWO_PI * 8123.0 * t + phases[2])
             ) / 3.0
             envelope = math.exp(-t / decay)
-            value = (0.75 * hp2 + 0.30 * metal) * envelope
-            out[start + i] += value * velocity * 0.40
-
+            out[start + i] += (0.72 * high2 + 0.32 * metal) * envelope * velocity * 0.42
     return out
 
 
@@ -447,286 +519,383 @@ def _render_drums(events: list[dict], total_samples: int, genre: str) -> array.a
 # Bass
 # ---------------------------------------------------------------------------
 
-def _render_bass(events: list[dict], total_samples: int, genre: str) -> array.array:
+def _render_bass(events: list[dict], total_samples: int) -> array.array:
     out = zeros(total_samples)
-    cfg = {
-        "rock": {"fm": 2.4, "saw": 0.34, "drive": 2.0, "decay": 0.16, "cut": 1100.0},
-        "jazz": {"fm": 1.1, "saw": 0.12, "drive": 1.05, "decay": 0.22, "cut": 850.0},
-        "electronic": {"fm": 3.4, "saw": 0.42, "drive": 2.6, "decay": 0.12, "cut": 1300.0},
-    }[genre]
-    lp_coef = 1.0 - math.exp(-TWO_PI * cfg["cut"] / SR)
-
+    lp_coef = 1.0 - math.exp(-TWO_PI * 1250.0 / SR)
     for event in events:
         start = int(round(event["time"] * SR))
         if start >= total_samples:
             continue
         freq = midi_to_freq(int(event["note"]))
         duration = float(event["duration"])
-        length = min(total_samples - start,
-                     int((duration + 0.12) * SR), int(1.25 * SR))
+        length = min(total_samples - start, int((duration + 0.12) * SR), int(1.25 * SR))
         velocity = float(event["vel"])
         phase = 0.0
         lp = 0.0
         for i in range(length):
             t = i / SR
             phase += TWO_PI * freq / SR
-            fm_index = cfg["fm"] * math.exp(-t / 0.055) + 0.35
+            fm_index = 2.6 * math.exp(-t / 0.05) + 0.40
             fm_value = math.sin(phase + fm_index * math.sin(2.0 * phase))
             saw = 0.0
             for harmonic in range(1, 6):
                 saw += math.sin(harmonic * phase) / harmonic
-            saw *= cfg["saw"]
-            attack = min(1.0, t / 0.006)
-            body = 0.58 + 0.42 * math.exp(-t / cfg["decay"])
+            attack = min(1.0, t / 0.005)
+            body = 0.58 + 0.42 * math.exp(-t / 0.15)
             if t < duration:
                 release = 1.0
             else:
                 release = max(0.0, 1.0 - (t - duration) / 0.06)
-            value = math.tanh(cfg["drive"] * (fm_value * 0.75 + saw)) * 0.42
-            value += NOISE[i % len(NOISE)] * math.exp(-t / 0.004) * 0.05
+            value = math.tanh(2.2 * (fm_value * 0.75 + saw * 0.36)) * 0.44
             lp += lp_coef * (value - lp)
             out[start + i] += lp * attack * body * release * velocity
-
     return out
 
 
 # ---------------------------------------------------------------------------
-# Guitar (Karplus-Strong + soft tube drive)
+# Guitars
 # ---------------------------------------------------------------------------
 
-def _ks_note(freq: float, length: int, rng: random.Random,
-             damping: float) -> array.array:
-    period = max(2, int(round(SR / max(freq, 20.0))))
-    buffer = [rng.uniform(-1.0, 1.0) for _ in range(period)]
-    # Pre-filter the excitation for a warmer pluck.
-    for i in range(period):
-        buffer[i] = 0.55 * buffer[i] + 0.45 * buffer[(i + 1) % period]
-    result = zeros(length)
-    index = 0
-    for i in range(length):
-        value = buffer[index]
-        nxt = buffer[(index + 1) % period]
-        buffer[index] = (value + nxt) * 0.5 * damping
-        result[i] = value
-        index += 1
-        if index == period:
-            index = 0
-    return result
-
-
-def _render_guitar(events: list[dict], total_samples: int,
-                   genre: str) -> array.array:
+def _render_power_chords(events: list[dict], total_samples: int) -> array.array:
+    """Distorted rhythm guitar: a saw/square hybrid through a cab low-pass."""
     out = zeros(total_samples)
-    cfg = {
-        "rock": {"damping": 0.9955, "drive": 2.2, "cut": 3600.0, "gain": 0.34},
-        "jazz": {"damping": 0.9972, "drive": 1.05, "cut": 6200.0, "gain": 0.40},
-        "electronic": {"damping": 0.9945, "drive": 1.7, "cut": 4600.0, "gain": 0.32},
-    }[genre]
-    rng = random.Random(0x60A7 + (0 if genre == "rock" else 3 if genre == "jazz" else 9))
-    lp_coef = 1.0 - math.exp(-TWO_PI * cfg["cut"] / SR)
-
-    for event in events:
-        start = int(round(event["time"] * SR))
-        if start >= total_samples:
-            continue
-        duration = float(event["duration"])
-        length = min(total_samples - start,
-                     int((duration + 0.10) * SR), int(1.5 * SR))
-        if length <= 0:
-            continue
-        frequency = midi_to_freq(int(event["note"]))
-        body = _ks_note(frequency, length,
-                        random.Random(rng.getrandbits(32)), cfg["damping"])
-        fade_start = int(duration * SR)
-        release = max(1, int(0.10 * SR))
-        velocity = float(event["vel"])
-        for i in range(length):
-            value = body[i]
-            if i > fade_start:
-                value *= max(0.0, 1.0 - (i - fade_start) / release)
-            out[start + i] += value * velocity
-        # Pick noise transient.
-        click_len = min(length, int(0.006 * SR))
-        click_offset = (start * 3571) % (len(NOISE) - SR)
-        for i in range(click_len):
-            out[start + i] += NOISE[click_offset + i] * math.exp(-i / (0.0015 * SR)) * 0.14
-
-    # Amplifier stage: soft tanh drive then low-pass (speaker/cab).
-    lp = 0.0
-    drive = cfg["drive"]
-    gain = cfg["gain"]
-    for i in range(total_samples):
-        driven = math.tanh(out[i] * drive) * gain
-        lp += lp_coef * (driven - lp)
-        out[i] = lp
-    return out
-
-
-# ---------------------------------------------------------------------------
-# Electric piano / keys (FM + chorus)
-# ---------------------------------------------------------------------------
-
-def _render_keys(events: list[dict], total_samples: int,
-                 genre: str) -> array.array:
-    out = zeros(total_samples)
-    cfg = {
-        "rock": {"body": 0.62, "tine": 0.20, "bell": 0.10, "decay": 0.55,
-                 "mod": 1.6, "chorus": 0.18},
-        "jazz": {"body": 0.58, "tine": 0.42, "bell": 0.06, "decay": 0.62,
-                 "mod": 2.1, "chorus": 0.34},
-        "electronic": {"body": 0.48, "tine": 0.55, "bell": 0.16, "decay": 0.42,
-                       "mod": 3.0, "chorus": 0.22},
-    }[genre]
-
     for event in events:
         start = int(round(event["time"] * SR))
         if start >= total_samples:
             continue
         freq = midi_to_freq(int(event["note"]))
         duration = float(event["duration"])
-        length = min(total_samples - start,
-                     int((duration + 0.18) * SR), int(1.6 * SR))
+        length = min(total_samples - start, int((duration + 0.10) * SR), int(1.7 * SR))
         velocity = float(event["vel"])
         phase = 0.0
         for i in range(length):
             t = i / SR
             phase += TWO_PI * freq / SR
-            bright = math.exp(-t / 0.045)
-            index = cfg["mod"] * (0.20 + 0.80 * bright)
-            tine = math.sin(phase * 7.0 + index * math.sin(phase))
-            body = math.sin(phase + 0.75 * math.sin(phase * 1.0013))
-            bell = math.sin(phase * 2.0 + 0.4)
-            value = (cfg["body"] * body + cfg["tine"] * tine * bright
-                     + cfg["bell"] * bell * bright)
+            # Bright, slightly detuned stack for the wall-of-amps feel.
+            value = (
+                0.52 * math.sin(phase)
+                + 0.26 * math.sin(phase * 2.0 + 0.20)
+                + 0.16 * math.sin(phase * 3.0 + 0.45)
+                + 0.10 * math.sin(phase * 5.0)
+            )
             attack = min(1.0, t / 0.004)
-            sustain = 0.34 + 0.66 * math.exp(-t / cfg["decay"])
             if t < duration:
-                release = 1.0
+                envelope = 0.72 + 0.28 * math.exp(-t / 0.10)
             else:
-                release = max(0.0, 1.0 - (t - duration) / 0.10)
-            out[start + i] += value * attack * sustain * release * velocity
-
-    # Time-varying delay (chorus) for the warm electric-piano body.
-    mix = cfg["chorus"]
-    base_delay = 0.012 * SR
-    depth = 0.0028 * SR
-    chorused = zeros(total_samples)
+                envelope = max(0.0, 1.0 - (t - duration) / 0.07)
+            out[start + i] += math.tanh(value * 2.8) * attack * envelope * velocity
+    # Speaker/cabinet roll-off.
+    cutoff = 4200.0
+    coef = 1.0 - math.exp(-TWO_PI * cutoff / SR)
+    lp = 0.0
     for i in range(total_samples):
-        delay = base_delay + depth * math.sin(TWO_PI * 0.45 * i / SR)
-        position = i - delay
-        if position >= 1.0:
-            j = int(position)
-            frac = position - j
-            chorused[i] = out[j] * (1.0 - frac) + out[j + 1] * frac
-        else:
-            chorused[i] = out[i]
-    for i in range(total_samples):
-        out[i] = out[i] * (1.0 - mix) + chorused[i] * mix
+        lp += coef * (out[i] - lp)
+        out[i] = lp * 0.72
     return out
 
 
-RENDERERS = {
-    "drums": _render_drums,
-    "bass": _render_bass,
-    "guitar": _render_guitar,
-    "keys": _render_keys,
-}
-
-
-# ---------------------------------------------------------------------------
-# Backing mix
-# ---------------------------------------------------------------------------
-
-def _mix_backing(raw: dict[str, array.array], total_samples: int) -> array.array:
-    gains = {"drums": 0.95, "bass": 0.82, "guitar": 0.50, "keys": 0.58}
+def _render_lead(events: list[dict], total_samples: int, style: str) -> array.array:
+    """Thick overdriven lead with vibrato, harmonics and slapback delay."""
     out = zeros(total_samples)
-    for instrument, gain in gains.items():
-        stem = raw[instrument]
-        for i in range(total_samples):
-            out[i] += stem[i] * gain
-    # Gentle bus saturation glues the band together.
+    drive = 4.6 if style in ("metal", "tapping") else 3.8
+    for event in events:
+        start = int(round(event["time"] * SR))
+        if start >= total_samples:
+            continue
+        freq = midi_to_freq(int(event["note"]))
+        duration = float(event["duration"])
+        length = min(total_samples - start, int((duration + 0.16) * SR), int(1.9 * SR))
+        velocity = float(event["vel"])
+        accent = bool(event.get("accent", False))
+        phase = 0.0
+        pinch = 7.0 if accent else 3.0
+        for i in range(length):
+            t = i / SR
+            # Long notes get a musical vibrato after the attack.
+            vibrato = 1.0
+            if duration >= 0.45 and t > 0.16:
+                depth = min(0.008, (t - 0.16) * 0.020)
+                vibrato = 1.0 + depth * math.sin(TWO_PI * 5.6 * t)
+            phase += TWO_PI * freq * vibrato / SR
+            bright = math.exp(-t / 0.05)
+            # Pinch harmonic-like upper partial that decays faster than the body.
+            harmonic = math.sin(phase * pinch + 0.4) * bright * 0.20
+            value = (
+                0.50 * math.sin(phase)
+                + 0.24 * math.sin(phase * 2.0 + 0.15)
+                + 0.14 * math.sin(phase * 3.0)
+                + 0.08 * math.sin(phase * 4.0 + 0.6)
+                + harmonic
+            )
+            attack = min(1.0, t / 0.0035)
+            if t < duration:
+                envelope = 0.62 + 0.38 * math.exp(-t / 0.16)
+            else:
+                envelope = max(0.0, 1.0 - (t - duration) / 0.09)
+            out[start + i] += math.tanh(value * drive) * attack * envelope * velocity
+
+    # Cab roll-off.
+    cutoff = 5200.0
+    coef = 1.0 - math.exp(-TWO_PI * cutoff / SR)
+    lp = 0.0
     for i in range(total_samples):
-        out[i] = math.tanh(out[i] * 0.85)
+        lp += coef * (out[i] - lp)
+        out[i] = lp * 0.78
+
+    # Short slapback delay widens the solo without blurring the beat.
+    delay = int(0.115 * SR)
+    feedback = 0.26
+    delayed = zeros(total_samples)
+    for i in range(total_samples):
+        delayed[i] = out[i] + (delayed[i - delay] * feedback if i >= delay else 0.0)
+    for i in range(total_samples):
+        out[i] = out[i] * 0.84 + delayed[i] * 0.24
     return out
 
 
 # ---------------------------------------------------------------------------
-# Beatmaps and output
+# Mixes, beatmaps and output
 # ---------------------------------------------------------------------------
 
-def write_beatmap(genre: str, instrument: str, events: list[dict]) -> Path:
-    bpm = float(GENRES[genre]["bpm"])
-    payload = {
-        "bpm": int(bpm),
-        "loopDuration": round(loop_duration(bpm), 6),
-        "notes": [
-            {
-                "time": event["time"],
-                "lane": int(event["lane"]),
-                "duration": event["duration"],
+def _mix_backing(drums: array.array, bass: array.array,
+                 rhythm: array.array, total_samples: int) -> array.array:
+    out = zeros(total_samples)
+    for i in range(total_samples):
+        value = drums[i] * 0.92 + bass[i] * 0.78 + rhythm[i] * 0.52
+        out[i] = math.tanh(value * 0.90)
+    return out
+
+
+def _note_count_by_lane(notes: list[dict]) -> dict[int, int]:
+    counts = {0: 0, 1: 0, 2: 0, 3: 0}
+    for note in notes:
+        counts[int(note["lane"])] = counts.get(int(note["lane"]), 0) + 1
+    return counts
+
+
+def build_beatmap(lead_events: list[dict], song: dict, difficulty: str) -> list[dict]:
+    bpm = float(song["bpm"])
+    beat = beat_duration(bpm)
+    loop = loop_duration(song)
+    notes: list[dict] = []
+
+    for index, event in enumerate(lead_events):
+        beat_pos = float(event["time"]) / beat
+        duration = float(event["duration"])
+        if difficulty == "easy":
+            # Half-time skeleton: only on-beat accents, no sustains.
+            if abs(beat_pos - round(beat_pos)) > 0.12:
+                continue
+            if index % 2 == 1:
+                continue
+            duration = 0.0
+        elif difficulty == "normal":
+            duration = duration if duration >= 0.45 else 0.0
+        elif difficulty == "hard":
+            duration = duration
+        else:  # expert
+            duration = min(duration, 0.80)
+
+        notes.append({
+            "time": round(float(event["time"]), 6),
+            "lane": int(event["lane"]),
+            "duration": round(max(0.0, duration), 6),
+            "accent": bool(event.get("accent", False)),
+        })
+
+    # Hard and expert add real two-lane chords on accented notes.
+    if difficulty in ("hard", "expert"):
+        extras: list[dict] = []
+        for note in notes:
+            if not note["accent"]:
+                continue
+            partner = (int(note["lane"]) + 1) % 4
+            if any(
+                existing["lane"] == partner
+                and abs(float(existing["time"]) - float(note["time"])) < 0.05
+                for existing in notes
+            ):
+                continue
+            extras.append({
+                "time": float(note["time"]),
+                "lane": partner,
+                "duration": 0.0,
+                "accent": False,
+            })
+        notes.extend(extras)
+
+    # Expert ghost notes fill the larger gaps with off-beat taps.
+    if difficulty == "expert":
+        extras = []
+        ordered = sorted(notes, key=lambda item: item["time"])
+        for first, second in zip(ordered, ordered[1:]):
+            gap = float(second["time"]) - float(first["time"])
+            if gap > 0.42:
+                midpoint = float(first["time"]) + gap * 0.5
+                lane = (int(first["lane"]) + 2) % 4
+                if not any(
+                    existing["lane"] == lane
+                    and abs(float(existing["time"]) - midpoint) < 0.06
+                    for existing in notes
+                ):
+                    extras.append({
+                        "time": round(midpoint, 6),
+                        "lane": lane,
+                        "duration": 0.0,
+                        "accent": False,
+                    })
+        notes.extend(extras)
+
+    # Guarantee at least one hold note per bar on every non-easy chart.
+    if difficulty != "easy":
+        bar_seconds = BEATS_PER_BAR * beat
+        for bar in range(int(song["bars"])):
+            start = bar * bar_seconds
+            end = start + bar_seconds
+            candidates = [
+                note for note in notes
+                if start <= float(note["time"]) < end
+            ]
+            if not candidates:
+                continue
+            target = min(candidates, key=lambda item: float(item["time"]))
+            target["duration"] = max(float(target["duration"]),
+                                     min(0.62, max(0.0, loop - float(target["time"]))))
+            # A second hold in the bar makes sustains visible on 4/4 charts.
+            if len(candidates) > 1:
+                second = sorted(candidates, key=lambda item: float(item["time"]))[1]
+                second["duration"] = max(float(second["duration"]),
+                                         min(0.50, max(0.0, loop - float(second["time"]))))
+
+    # Sanitise: inside the loop, sorted, unique per lane/time.
+    by_key: dict[tuple[int, int], dict] = {}
+    for note in notes:
+        time_value = float(note["time"])
+        if time_value < 0.0 or time_value >= loop:
+            continue
+        lane = int(note["lane"]) % 4
+        key = (int(round(time_value * 1000.0)), lane)
+        if key not in by_key:
+            by_key[key] = {
+                "time": round(time_value, 6),
+                "lane": lane,
+                "duration": round(max(0.0, float(note.get("duration", 0.0))), 6),
             }
-            for event in events
-        ],
+    result = sorted(by_key.values(), key=lambda item: (item["time"], item["lane"]))
+    return result
+
+
+def write_beatmap(song: dict, difficulty: str, notes: list[dict]) -> Path:
+    payload = {
+        "songId": str(song["id"]),
+        "difficulty": difficulty,
+        "bpm": int(song["bpm"]),
+        "loopDuration": round(loop_duration(song), 6),
+        "noteCount": len(notes),
+        "laneCounts": _note_count_by_lane(notes),
+        "notes": notes,
     }
-    path = BEATMAP_DIR / f"{genre}_{instrument}.json"
+    path = BEATMAP_DIR / f"{song['id']}_{difficulty}.json"
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
                     encoding="utf-8")
     return path
+
+
+def clean_old_audio() -> None:
+    for directory in (LEGACY_BACKING_DIR, LEGACY_STEMS_DIR):
+        if directory.exists():
+            shutil.rmtree(directory)
+    if BEATMAP_DIR.exists():
+        for path in BEATMAP_DIR.glob("*.json"):
+            path.unlink(missing_ok=True)
+    # Old flat web stems/backing from Fase 3B.
+    if WEB_AUDIO_ROOT.exists():
+        for old_dir in (WEB_AUDIO_ROOT / "stems", WEB_AUDIO_ROOT / "backing"):
+            if old_dir.exists():
+                shutil.rmtree(old_dir)
+        for path in WEB_AUDIO_ROOT.glob("*.ogg"):
+            path.unlink(missing_ok=True)
 
 
 def main() -> int:
     if shutil.which("ffmpeg") is None:
         raise SystemExit("ffmpeg is required to encode OGG/Vorbis")
 
-    BACKING_DIR.mkdir(parents=True, exist_ok=True)
-    STEMS_DIR.mkdir(parents=True, exist_ok=True)
+    SONGS_DIR.mkdir(parents=True, exist_ok=True)
     BEATMAP_DIR.mkdir(parents=True, exist_ok=True)
+    WEB_SONGS_DIR.mkdir(parents=True, exist_ok=True)
 
-    print("== Studio Run Fase 3B audio generator ==")
-    print(f"SR={SR} bars={BARS} beats/bar={BEATS_PER_BAR}")
+    print("== Studio Run: Guitar Flash Edition audio generator ==")
+    print(f"SR={SR} · {len(SONGS)} songs · backing + lead · q:a 3")
     print("")
+
+    clean_old_audio()
 
     web_copies: list[tuple[Path, str]] = []
     audio_bytes = 0
+    beatmap_count = 0
 
-    with tempfile.TemporaryDirectory(prefix="studio_run_fase3b_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="studio_run_guitar_flash_") as tmp:
         temp_dir = Path(tmp)
 
-        for genre in GENRES:
-            bpm = float(GENRES[genre]["bpm"])
-            duration = loop_duration(bpm)
+        for song in SONGS:
+            bpm = float(song["bpm"])
+            duration = loop_duration(song)
             total_samples = int(round(duration * SR))
-            print(f"[{genre}] {bpm:.0f} BPM · {duration:.6f} s · "
-                  f"{total_samples} samples")
+            print(f"[{song['id']}] {bpm:.0f} BPM · {song['bars']} bars · "
+                  f"{duration:.6f} s · {total_samples} samples")
 
-            raw: dict[str, array.array] = {}
-            for instrument in INSTRUMENTS:
-                events = build_events(genre, instrument)
-                buffer = RENDERERS[instrument](events, total_samples, genre)
-                raw[instrument] = buffer
-                stem_path = STEMS_DIR / genre / f"{instrument}.ogg"
-                size = render_ogg(_prepare(buffer), stem_path, temp_dir)
-                audio_bytes += size
-                write_beatmap(genre, instrument, events)
-                print(f"  stem {instrument:<6} {size / 1024.0:7.1f} KB · "
-                      f"{len(events):3d} notes")
-                web_copies.append((stem_path, f"{genre}_{instrument}.ogg"))
+            lead_events = build_lead_events(song)
+            drums = _render_drums(build_drums(song), total_samples, song["style"])
+            bass = _render_bass(build_bass(song), total_samples)
+            rhythm = _render_power_chords(build_rhythm_guitar(song), total_samples)
+            lead = _render_lead(lead_events, total_samples, song["style"])
+            backing = _mix_backing(drums, bass, rhythm, total_samples)
 
-            backing = _mix_backing(raw, total_samples)
-            backing_path = BACKING_DIR / f"backing_{genre}.ogg"
-            size = render_ogg(_prepare(backing, 0.90), backing_path, temp_dir)
-            audio_bytes += size
-            print(f"  backing         {size / 1024.0:7.1f} KB")
-            web_copies.append((backing_path, backing_path.name))
+            backing_path = SONGS_DIR / f"backing_{song['id']}.ogg"
+            lead_path = SONGS_DIR / f"lead_{song['id']}.ogg"
+            backing_size = render_ogg(_prepare(backing, 0.90), backing_path, temp_dir)
+            lead_size = render_ogg(_prepare(lead, 0.92), lead_path, temp_dir)
+            audio_bytes += backing_size + lead_size
+            web_copies.extend([
+                (backing_path, backing_path.name),
+                (lead_path, lead_path.name),
+            ])
+            print(f"  backing {backing_size / 1024.0:7.1f} KB · "
+                  f"lead {lead_size / 1024.0:7.1f} KB · "
+                  f"{len(lead_events)} lead events")
+
+            for difficulty in song.get("difficulties", DIFFICULTIES):
+                notes = build_beatmap(lead_events, song, difficulty)
+                if not notes:
+                    notes = [{
+                        "time": 0.0,
+                        "lane": 0,
+                        "duration": 0.0,
+                    }]
+                path = write_beatmap(song, difficulty, notes)
+                beatmap_count += 1
+                doubles = 0
+                for first_index, first in enumerate(notes):
+                    for second in notes[first_index + 1:]:
+                        if abs(float(first["time"]) - float(second["time"])) < 0.001:
+                            doubles += 1
+                print(f"    {difficulty:<7} {len(notes):3d} notes · "
+                      f"{doubles:2d} chord pairs · {path.name}")
             print("")
 
-    WEB_AUDIO_DIR.mkdir(parents=True, exist_ok=True)
     for source, flat_name in web_copies:
-        shutil.copy2(source, WEB_AUDIO_DIR / flat_name)
-    print(f"Copied {len(web_copies)} OGG files to {WEB_AUDIO_DIR}")
+        shutil.copy2(source, WEB_SONGS_DIR / flat_name)
+    # Make sure no stale stem files remain next to the new songs.
+    for stale in WEB_SONGS_DIR.glob("*.ogg"):
+        if stale.name not in {name for _source, name in web_copies}:
+            stale.unlink(missing_ok=True)
 
-    images_dir = ROOT / "assets" / "images"
+    print(f"Copied {len(web_copies)} OGG files to {WEB_SONGS_DIR}")
+    print(f"Wrote {beatmap_count} beatmaps to {BEATMAP_DIR}")
+
     image_bytes = 0
+    images_dir = ROOT / "assets" / "images"
     if images_dir.is_dir():
         for path in images_dir.rglob("*"):
             if path.is_file():
@@ -734,7 +903,7 @@ def main() -> int:
 
     combined = audio_bytes + image_bytes
     print("")
-    print(f"Audio (15 OGG):     {audio_bytes / (1024 * 1024):.2f} MB")
+    print(f"Audio (12 OGG):     {audio_bytes / (1024 * 1024):.2f} MB")
     print(f"Images:             {image_bytes / (1024 * 1024):.2f} MB")
     print(f"Combined:           {combined / (1024 * 1024):.2f} MB "
           f"(budget 5.5 MB)")

@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
-"""Sync real product thumbnails into Studio Run.
+"""Sync real electric-guitar product thumbnails into Studio Run.
 
-Reads ``data/pieces.json`` (``productSlug`` + ``id``), inspects the sibling
-catalog at ``../mansion-instrumental/src/data/`` and copies the first product
-photo for that slug from ``../mansion-instrumental/public/images/products/``
-to ``assets/images/pieces/<pieceId>.png``.
+Reads ``data/pieces.json`` (``productSlug`` + optional ``productImage`` + ``id``),
+inspects the sibling catalog at ``../mansion-instrumental/src/data/`` and copies
+the real product photo for that slug/finish from
+``../mansion-instrumental/public/images/products/`` to
+``assets/images/pieces/<pieceId>.png``.
+
+Every entry in the shop catalog has a real photo. When ``productImage`` is
+present (variant / finish photo) it wins over the first photo of the slug, so
+two pieces that share a ``productSlug`` can still show their own finish.
+
+Old thumbnails that no longer belong to the guitar catalog are removed before
+the new set is written.
 
 Images are resized to at most 384x384 (aspect preserved, LANCZOS) and the whole
 set is kept under 1.5 MB. Pillow is used when available; otherwise ffmpeg is
@@ -209,7 +217,14 @@ def load_pieces() -> list[dict]:
     return [piece for piece in parsed if isinstance(piece, dict)]
 
 
-def resolve_source(slug: str, mapping: dict[str, list[str]]) -> Path | None:
+def resolve_source(piece: dict, mapping: dict[str, list[str]]) -> Path | None:
+    """Prefer the exact real finish photo (``productImage``), then the slug."""
+    product_image = str(piece.get("productImage", "")).strip()
+    if product_image:
+        candidate = SIBLING_IMAGES / Path(product_image).name
+        if candidate.is_file():
+            return candidate
+    slug = str(piece.get("productSlug", ""))
     for file_name in mapping.get(slug, []):
         candidate = SIBLING_IMAGES / file_name
         if candidate.is_file():
@@ -217,19 +232,43 @@ def resolve_source(slug: str, mapping: dict[str, list[str]]) -> Path | None:
     return None
 
 
+def clean_old_thumbnails(piece_ids: set[str]) -> int:
+    """Delete thumbnails (and their .import) that are not in the new catalog."""
+    removed = 0
+    for path in OUTPUT_DIR.iterdir():
+        if not path.is_file():
+            continue
+        name = path.name
+        if name.endswith(".png.import"):
+            stem = name[: -len(".png.import")]
+        elif name.endswith(".png"):
+            stem = name[: -len(".png")]
+        else:
+            continue
+        if stem in piece_ids:
+            continue
+        path.unlink(missing_ok=True)
+        removed += 1
+    return removed
+
+
 def main() -> int:
     pieces = load_pieces()
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     mapping = parse_slug_images(SIBLING_DATA)
-    print(f"== Studio Run product thumbnails ==")
+    print(f"== Studio Run electric-guitar thumbnails ==")
     print(f"Catalog slugs parsed: {len(mapping)}")
     print(f"Images source: {SIBLING_IMAGES}")
 
+    piece_ids = {str(piece.get("id", "")) for piece in pieces}
+    removed = clean_old_thumbnails(piece_ids)
+    if removed:
+        print(f"Removed {removed} stale thumbnail files")
+
     real_sources: dict[str, Path | None] = {}
     for piece in pieces:
-        slug = str(piece.get("productSlug", ""))
-        real_sources[str(piece.get("id", ""))] = resolve_source(slug, mapping)
+        real_sources[str(piece.get("id", ""))] = resolve_source(piece, mapping)
 
     try:
         from PIL import Image  # noqa: F401

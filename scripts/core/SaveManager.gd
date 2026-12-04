@@ -5,13 +5,14 @@ extends RefCounted
 ## - Native: user://save.json
 ## - Web: localStorage["mansion-instrumental:studio-run:v1"]
 ##
-## Version 2 adds `coins` and `pieceStats` (Fase 3B RPG). Loading is
-## forward/backward compatible: unknown keys are ignored and missing keys are
-## defaulted by GameState, so version-1 saves keep working untouched.
+## Version 3 adds the electric-guitar setlist (`unlockedSongs`, `songStars`).
+## Loading is forward/backward compatible: unknown keys are ignored and missing
+## keys are defaulted by GameState, so version-1/2 saves keep working. The
+## localStorage key is intentionally unchanged.
 
 const SAVE_PATH := "user://save.json"
 const WEB_STORAGE_KEY := "mansion-instrumental:studio-run:v1"
-const SAVE_VERSION := 2
+const SAVE_VERSION := 3
 
 
 static func save_state(state: Dictionary) -> bool:

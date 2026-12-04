@@ -20,6 +20,30 @@ const RARITY_COLORS := {
 	"LEGENDARY": Color("#F59E0B"),
 }
 
+## Guitar Flash Edition neon lane palette and keyboard labels.
+const LANE_COLORS := [
+	Color("#FF2A55"),  # Rojo neón
+	Color("#00E676"),  # Verde neón
+	Color("#00B0FF"),  # Azul neón
+	Color("#FFD600"),  # Amarillo neón
+]
+const LANE_KEYS := ["A", "S", "D", "F"]
+const OVERDRIVE_GOLD := Color("#FFC400")
+const OVERDRIVE_CYAN := Color("#00E5FF")
+const OVERDRIVE_FLAME := Color("#FF6D00")
+const STAT_COLORS := {
+	"style": Color("#F59E0B"),
+	"sound": Color("#3B82F6"),
+	"ease": Color("#22C55E"),
+	"precision": Color("#A855F7"),
+}
+const STAT_LABELS := {
+	"style": "STYLE",
+	"sound": "SOUND",
+	"ease": "EASE TO PLAY",
+	"precision": "PRECISION",
+}
+
 const BUTTON_MIN_HEIGHT := 56
 
 
@@ -124,6 +148,25 @@ static func make_progress(fill_color: Color = ACCENT, height: int = 14) -> Progr
 		panel_style(fill_color, fill_color, 0, radius, 0)
 	)
 	return bar
+
+
+## One block of the 10-segment RPG stat bar.
+static func make_stat_block(filled: bool, color: Color) -> ColorRect:
+	var block := ColorRect.new()
+	block.custom_minimum_size = Vector2(14, 18)
+	block.color = color if filled else SILHOUETTE
+	block.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return block
+
+
+## Small bordered rarity badge used by the Hangar showcase and cards.
+static func make_badge(text: String, color: Color) -> Label:
+	var badge := make_label(text, 11, color)
+	badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	badge.custom_minimum_size = Vector2(0, 22)
+	var style := panel_style(Color(color, 0.12), color, 1, 11, 4)
+	badge.add_theme_stylebox_override("normal", style)
+	return badge
 
 
 static func make_theme() -> Theme:

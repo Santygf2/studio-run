@@ -24,6 +24,14 @@ func _init(p_seed: int = 0) -> void:
 	_rng.seed = master_seed
 
 
+## Returns a deterministic child RNG. Used by Fase 3C to vary note intensity
+## and checkpoint drops without ever touching the player's save RNG.
+func make_rng(salt: int = 0) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = master_seed + salt * ROOM_SEED_STRIDE
+	return rng
+
+
 ## Rolls a rarity using the 80/15/4/1 weights.
 func roll_rarity(rng: RandomNumberGenerator = null) -> String:
 	var source: RandomNumberGenerator = rng if rng != null else _rng

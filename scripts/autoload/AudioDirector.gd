@@ -1,18 +1,24 @@
 extends Node
 
-## Fase 2 audio engine for Studio Run.
+## Audio engine for Studio Run: Guitar Flash Edition.
 ##
-## Everything is loop-locked to a 12.000 s master clock (4 bars at 80 BPM).
-## Layers are started with `play(master_position)` so newly added pieces are
-## rhythmically aligned with the ones already playing.
+## The rhythm game plays a locked pair of loops per song:
+## ``backing_<songId>.ogg`` (drums + bass + rhythm guitar) and
+## ``lead_<songId>.ogg`` (distorted solo guitar). Both start at position 0 on
+## the same clock so they stay sample-accurate through the whole run.
 ##
-## Sample mode is requested explicitly on every AudioStreamPlayer
-## (`AudioServer.PLAYBACK_TYPE_SAMPLE`), as required by docs/PLAN.md.
+## Web single-threaded exports use Sample mode (`PLAYBACK_TYPE_SAMPLE`);
+## Linux/Windows/macOS use Stream mode (`PLAYBACK_TYPE_STREAM`) because their
+## audio drivers do not play sample-mode OGG streams reliably.
+##
+## Overdrive / Star Power calls `set_overdrive(true)` for a subtle +2.5 dB
+## presence boost on the lead only; it never restarts or desynchronises it.
 
 signal layers_synced(summary: Dictionary)
 
 const PIECES_PATH := "res://data/pieces.json"
 const STUDIOS_PATH := "res://data/studios.json"
+const SONGS_PATH := "res://data/songs.json"
 const NOISE_STREAM_PATH := "res://assets/audio/sfx/studio_noise.ogg"
 const SFX_COMMON_PATH := "res://assets/audio/sfx/select_common.ogg"
 const SFX_RARE_PATH := "res://assets/audio/sfx/select_rare.ogg"
@@ -26,12 +32,17 @@ const PREVIEW_VOLUME_DB := -2.0
 const NOISE_GAIN := 0.55
 const SFX_VOLUME_DB := -6.0
 
-## Fase 3B dual-track rhythm engine: backing bed + one focused instrument.
+## Guitar Flash Edition: one backing + one lead loop per song.
+const SONG_BACKING_FORMAT := "res://assets/audio/songs/backing_%s.ogg"
+const SONG_LEAD_FORMAT := "res://assets/audio/songs/lead_%s.ogg"
+const OVERDRIVE_BOOST_DB := 2.5
+
+## Legacy Fase 3B paths (kept for the old layer-mixer API).
 const BACKING_PATH_FORMAT := "res://assets/audio/backing/backing_%s.ogg"
 const INSTRUMENT_STEM_FORMAT := "res://assets/audio/stems/%s/%s.ogg"
 const TRACK_BARS := 8
 const TRACK_BEATS_PER_BAR := 4
-const BACKING_VOLUME_DB := -6.0
+const BACKING_VOLUME_DB := 0.0
 const INSTRUMENT_ACTIVE_DB := 0.0
 const INSTRUMENT_MUTED_DB := -40.0
 ## dB per second used by set_instrument_active() to avoid clicks.
@@ -75,6 +86,9 @@ var _loop_duration := 0.0
 var _instrument_active := true
 var _instrument_volume_db := INSTRUMENT_ACTIVE_DB
 var _studios_by_genre: Dictionary = {}  # genre -> bpm
+var _songs_by_id: Dictionary = {}
+var _song_id := ""
+var _overdrive_active := false
 
 var _running := false
 var _clock_start_usec := 0
@@ -98,7 +112,70 @@ func _process(delta: float) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Fase 3B public API — dual-track rhythm playback
+# Guitar Flash Edition public API — song playback
+# ---------------------------------------------------------------------------
+
+## Starts `backing_<song_id>.ogg` and `lead_<song_id>.ogg` at the same instant.
+func start_song(song_id: String) -> bool:
+	_ensure_ready()
+	_stop_track()
+
+	var song: Dictionary = _songs_by_id.get(song_id, {})
+	if song.is_empty():
+		push_error("AudioDirector.start_song: unknown song '%s'." % song_id)
+		return false
+	var backing_stream := _load_loop_stream(SONG_BACKING_FORMAT % song_id)
+	var lead_stream := _load_loop_stream(SONG_LEAD_FORMAT % song_id)
+	if backing_stream == null or lead_stream == null:
+		push_error("AudioDirector.start_song: missing audio for %s." % song_id)
+		return false
+
+	_song_id = song_id
+	_track_genre = str(song.get("genre", "rock"))
+	_track_instrument = "lead"
+	_loop_duration = maxf(1.0, float(song.get("loopDuration", _loop_duration_for_bpm(
+		int(song.get("bpm", 96))
+	))))
+	_instrument_active = true
+	_overdrive_active = false
+
+	_backing_player.stream = backing_stream
+	_backing_player.volume_db = BACKING_VOLUME_DB
+	_backing_player.play(0.0)
+
+	_instrument_volume_db = _active_instrument_db()
+	_instrument_player.stream = lead_stream
+	_instrument_player.volume_db = _instrument_volume_db
+	_instrument_player.play(0.0)
+
+	_track_start_usec = Time.get_ticks_usec()
+	_track_running = true
+	return true
+
+
+## Enables/disables the Overdrive lead boost without touching the clock.
+func set_overdrive(enabled: bool) -> void:
+	_overdrive_active = enabled
+	if not _valid_player(_instrument_player):
+		return
+	_instrument_volume_db = _active_instrument_db()
+	_instrument_player.volume_db = _instrument_volume_db
+
+
+func is_overdrive_active() -> bool:
+	return _overdrive_active
+
+
+func get_overdrive_boost_db() -> float:
+	return OVERDRIVE_BOOST_DB if _overdrive_active else 0.0
+
+
+func get_song_id() -> String:
+	return _song_id
+
+
+# ---------------------------------------------------------------------------
+# Fase 3B public API — dual-track rhythm playback (legacy)
 # ---------------------------------------------------------------------------
 
 ## Starts the genre backing bed and the focused instrument stem on the same
@@ -145,7 +222,7 @@ func set_instrument_active(active: bool) -> void:
 		return
 	if not _instrument_player.playing and _track_running:
 		_instrument_player.play(get_song_time())
-	_instrument_player.volume_db = _instrument_volume_db
+	_instrument_player.volume_db = _active_instrument_db() if active else INSTRUMENT_MUTED_DB
 
 
 ## Position inside the current loop, in seconds (0.0 .. get_loop_duration()).
@@ -438,6 +515,8 @@ func _ensure_ready() -> void:
 		_ensure_catalog()
 	if _studios_by_genre.is_empty():
 		_ensure_studios()
+	if _songs_by_id.is_empty():
+		_ensure_songs()
 	if _broken_bus_index < 0:
 		_ensure_broken_bus()
 	if _noise_player == null or _preview_player == null or _sfx_player == null:
@@ -509,17 +588,21 @@ func _ensure_track_players() -> void:
 		_instrument_player = _create_track_player("InstrumentPlayer")
 
 
-func _valid_player(player: AudioStreamPlayer) -> bool:
-	return player != null and is_instance_valid(player)
+func _valid_player(player: Variant) -> bool:
+	# Variant avoids a typed-parameter error when `player` is already freed
+	# (e.g. a tool/test frees AudioDirector's children directly).
+	return player != null and is_instance_valid(player) and player is AudioStreamPlayer
 
 
-## Rhythm tracks always request Sample playback: it keeps the backing bed and
-## the instrument stem sample-locked on the same master clock, which is the
-## requirement for single-threaded Web exports and for precise hit windows.
+## Sample mode only on Web (single-threaded export requirement). Desktop
+## drivers need Stream playback, otherwise the OGG tracks stay silent.
 func _create_track_player(player_name: String) -> AudioStreamPlayer:
 	var player := AudioStreamPlayer.new()
 	player.name = player_name
-	player.playback_type = AudioServer.PLAYBACK_TYPE_SAMPLE
+	if OS.has_feature("web"):
+		player.playback_type = AudioServer.PLAYBACK_TYPE_SAMPLE
+	else:
+		player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	player.max_polyphony = 1
 	player.bus = &"Master"
 	add_child(player)
@@ -529,16 +612,26 @@ func _create_track_player(player_name: String) -> AudioStreamPlayer:
 func _stop_track() -> void:
 	if _valid_player(_backing_player):
 		_backing_player.stop()
+		_backing_player.stream = null
 	if _valid_player(_instrument_player):
 		_instrument_player.stop()
+		_instrument_player.stream = null
 	_track_running = false
 	_track_start_usec = 0
+	_song_id = ""
+	_overdrive_active = false
+
+
+func _active_instrument_db() -> float:
+	return INSTRUMENT_ACTIVE_DB + (
+		OVERDRIVE_BOOST_DB if _overdrive_active else 0.0
+	)
 
 
 func _update_instrument_volume(delta: float) -> void:
 	if not _valid_player(_instrument_player):
 		return
-	var target := INSTRUMENT_ACTIVE_DB if _instrument_active else INSTRUMENT_MUTED_DB
+	var target := _active_instrument_db() if _instrument_active else INSTRUMENT_MUTED_DB
 	if is_equal_approx(_instrument_volume_db, target):
 		return
 	_instrument_volume_db = move_toward(
@@ -547,6 +640,28 @@ func _update_instrument_volume(delta: float) -> void:
 		INSTRUMENT_RAMP_DB_PER_SEC * delta
 	)
 	_instrument_player.volume_db = _instrument_volume_db
+
+
+func _ensure_songs() -> void:
+	_songs_by_id.clear()
+	if not FileAccess.file_exists(SONGS_PATH):
+		push_error("AudioDirector: missing %s." % SONGS_PATH)
+		return
+	var file := FileAccess.open(SONGS_PATH, FileAccess.READ)
+	if file == null:
+		return
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	file.close()
+	if not parsed is Array:
+		return
+	for entry: Variant in parsed:
+		if not entry is Dictionary:
+			continue
+		var song: Dictionary = entry
+		var song_id := str(song.get("songId", ""))
+		if song_id.is_empty():
+			continue
+		_songs_by_id[song_id] = song
 
 
 func _ensure_studios() -> void:
