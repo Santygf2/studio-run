@@ -1,23 +1,26 @@
 class_name FretboardView
 extends Control
 
-## Studio Run: Guitar Flash Edition — 2.5D four-lane fretboard.
+## Studio Run: Overdrive 3D Edition — panoramic 1280x720 live stage.
 ##
-## Features
-## * Four neon lanes (A S D F) with wide touch zones.
-## * Real two-lane chords on higher difficulties.
-## * Overdrive / Star Power: rachas fill the meter, then SPACE or the big
-##   [OVERDRIVE!] button gives x8 scoring for 8 seconds and boosts the lead
-##   guitar through AudioDirector.set_overdrive(true).
-## * Juice: screen shake, coloured sparks, vibrato sustain beams, a giant
-##   translucent combo counter and a live star progress bar.
-## * The run ends after two loops of the song (or when the Crowd Meter dies).
+## A real `Node3D` concert set (Camera3D, amp stacks, sweeping volumetric
+## lasers, neon grid, additive halos and `CPUParticles3D`) lives inside a
+## full-screen SubViewport. The HUD is a vector overlay drawn with `_draw()`:
+## the oversized protagonist guitar, CROWD METER, SCORE x multiplier, live
+## `VectorStar` ratings, four touch pads, the giant combo counter and the
+## Guitar-Flash-style vertical progress / Overdrive bars.
+##
+## Judgement, chords, sustains, Overdrive x8 and scoring are unchanged from the
+## Guitar Flash edition, so the run result contract stays compatible.
 
 signal finished(result: Dictionary)
 
 const ThemeFactoryScript = preload("res://scripts/ui/ThemeFactory.gd")
 const SeedRngScript = preload("res://scripts/core/SeedRng.gd")
 const GameStateScript = preload("res://scripts/autoload/GameState.gd")
+const VectorStarScript = preload("res://scripts/ui/VectorStar.gd")
+const FretboardStage3DScript = preload("res://scripts/game/FretboardStage3D.gd")
+const Stage3DScene = preload("res://scenes/Stage3D.tscn")
 
 const PIECES_PATH := "res://data/pieces.json"
 const BEATMAP_FORMAT := "res://data/beatmaps/%s_%s.json"
@@ -25,12 +28,11 @@ const BEATMAP_FORMAT := "res://data/beatmaps/%s_%s.json"
 const SECTION_NAMES := ["VERSO", "CORO", "SOLO", "ENCORE"]
 const MAX_CYCLES := 5
 
-const TOP_Y := 280.0
-const HIT_Y := 1070.0
-const TOP_WIDTH := 270.0
-const HIT_WIDTH := 640.0
-const TOUCH_TOP := 1020.0
-const TOUCH_BOTTOM := 1280.0
+const VIEW_WIDTH := 1280.0
+const VIEW_HEIGHT := 720.0
+const LEFT_PANEL_RECT := Rect2(12.0, 12.0, 300.0, 696.0)
+const RIGHT_PANEL_RECT := Rect2(1000.0, 12.0, 268.0, 696.0)
+const TOUCH_TOP := 566.0
 const LANE_COUNT := 4
 
 const BASE_NOTE_SCORE := 120.0
@@ -48,6 +50,8 @@ const OVERDRIVE_HITS_TO_FILL := 15.0
 const OVERDRIVE_SECONDS := 8.0
 const OVERDRIVE_MULTIPLIER := 8
 const OVERDRIVE_MISS_PENALTY := 25.0
+
+const FALLBACK_PAD_CENTERS := [452.0, 588.0, 724.0, 860.0]
 
 var _game_state: Node = null
 var _audio: Node = null
@@ -67,6 +71,11 @@ var _run_seed := 1
 var _run_time := 0.0
 var _run_started := false
 var _finished := false
+## Real gameplay follows the AudioDirector clock; tests switch to a manual
+## clock so they can advance the run without waiting 65 real seconds.
+var _manual_clock := false
+var _spectrum_bands: Array = [0.0, 0.0, 0.0, 0.0]
+var _spectrum_energy := 0.0
 
 var _score := 0
 var _combo := 0
@@ -88,25 +97,32 @@ var _held_lanes: Array = [false, false, false, false]
 var _active_sustains: Array = [null, null, null, null]
 var _pointer_lanes: Dictionary = {}
 
-var _particles: Array = []
 var _floating_texts: Array = []
 var _hit_flash: Array = [0.0, 0.0, 0.0, 0.0]
 var _pulse_time := 0.0
 var _visual_rng := RandomNumberGenerator.new()
+var _pad_centers: Array = FALLBACK_PAD_CENTERS.duplicate()
 
 var _shake_strength := 0.0
 var _shake_time := 0.0
+
+var _stage: Node3D = null
+var _stage_container: SubViewportContainer = null
+var _stage_viewport: SubViewport = null
 
 var _score_label: Label
 var _combo_label: Label
 var _crowd_label: Label
 var _section_label: Label
 var _time_label: Label
+var _title_label: Label
+var _stars_caption: Label
 var _banner: Label
 var _overdrive_button: Button
 var _pause_button: Button
 var _instrument_image: TextureRect
-var _instrument_base_position := Vector2(446, 100)
+var _instrument_base_position := Vector2(16.0, 86.0)
+var _live_stars: Array = []
 var _banner_tween: Tween
 
 
@@ -132,6 +148,7 @@ func _ready() -> void:
 	_pieces_catalog = _read_json_array(PIECES_PATH)
 	_visual_rng.randomize()
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	_build_stage()
 	_build_hud()
 	set_process(true)
 	queue_redraw()
@@ -157,12 +174,24 @@ func start_run() -> bool:
 	_beatmap = parsed
 	_bpm = maxf(1.0, float(_beatmap.get("bpm", 96)))
 	_loop_duration = maxf(1.0, float(_beatmap.get("loopDuration", 20.0)))
-	_run_duration = _loop_duration * 2.0
+	if bool(_beatmap.get("fullSong", false)) or bool(_song.get("fullSong", false)):
+		# Real-master song: 65 s, one chart, natural stop at 100%.
+		_run_duration = maxf(
+			_loop_duration,
+			float(_beatmap.get("duration", _song.get("duration", _loop_duration)))
+		)
+	else:
+		_run_duration = _loop_duration * 2.0
 	_beat_period = 60.0 / _bpm
 	_run_seed = 1 + int(Time.get_ticks_usec() % 1000000)
 	_build_chart()
 	_reset_run_state()
 	_run_started = true
+	if _stage != null:
+		if _stage.has_method("set_bpm"):
+			_stage.set_bpm(_bpm)
+		if _stage.has_method("set_chart"):
+			_stage.set_chart(_notes)
 	if _audio != null and _audio.has_method("start_song"):
 		if not bool(_audio.start_song(song_id)):
 			push_warning("FretboardView: AudioDirector.start_song failed.")
@@ -247,6 +276,24 @@ func get_audio() -> Node:
 	return _audio
 
 
+func get_stage() -> Node3D:
+	return _stage
+
+
+func get_stage_viewport() -> SubViewport:
+	return _stage_viewport
+
+
+func get_live_star_nodes() -> Array:
+	return _live_stars
+
+
+func get_pad_center(lane: int) -> float:
+	if lane < 0 or lane >= _pad_centers.size():
+		return 0.0
+	return float(_pad_centers[lane])
+
+
 func get_overdrive_energy() -> float:
 	return _overdrive_energy
 
@@ -300,6 +347,8 @@ func activate_overdrive() -> bool:
 	_overdrive_energy = OVERDRIVE_MAX
 	_trigger_shake(14.0)
 	_spawn_banner("OVERDRIVE x8!")
+	if _stage != null and _stage.has_method("set_overdrive"):
+		_stage.set_overdrive(true)
 	if _audio != null and _audio.has_method("set_overdrive"):
 		_audio.set_overdrive(true)
 	_update_hud()
@@ -311,8 +360,6 @@ func activate_overdrive() -> bool:
 # Judgement entry points
 # ---------------------------------------------------------------------------
 
-## Keyboard / touch entry point. Judges the nearest note inside the Ease
-## windows; with nothing in range it counts as an empty press (MISS).
 func press_lane(lane: int) -> void:
 	if not is_run_active() or lane < 0 or lane >= LANE_COUNT:
 		return
@@ -423,6 +470,7 @@ func simulate_empty_press(lane: int) -> Dictionary:
 func advance_time_for_test(seconds: float) -> float:
 	if not is_run_active():
 		return _run_time
+	_manual_clock = true
 	var previous := _run_time
 	_run_time += maxf(0.0, seconds)
 	_tick_sustains(previous, _run_time)
@@ -447,6 +495,8 @@ func finish_run(reason: String = "finished") -> void:
 	_finished = true
 	_run_started = false
 	_overdrive_active = false
+	if _stage != null and _stage.has_method("set_overdrive"):
+		_stage.set_overdrive(false)
 	if _audio != null and _audio.has_method("stop_all"):
 		_audio.stop_all()
 
@@ -503,15 +553,21 @@ func _build_chart() -> void:
 	var base_notes: Variant = _beatmap.get("notes", [])
 	if not base_notes is Array:
 		return
-	var cycle_count := mini(MAX_CYCLES, int(ceil(_run_duration / _loop_duration)) + 1)
+	var full_song := bool(_beatmap.get("fullSong", false))
+	var cycle_count := 1 if full_song else mini(
+		MAX_CYCLES, int(ceil(_run_duration / _loop_duration)) + 1
+	)
 	for cycle in range(cycle_count):
 		var offset := float(cycle) * _loop_duration
 		for item: Variant in base_notes:
 			if not item is Dictionary:
 				continue
 			var note: Dictionary = item
+			var note_time := offset + float(note.get("time", 0.0))
+			if note_time > _run_duration - 0.05:
+				continue
 			_notes.append({
-				"time": offset + float(note.get("time", 0.0)),
+				"time": note_time,
 				"lane": clampi(int(note.get("lane", 0)), 0, LANE_COUNT - 1),
 				"duration": maxf(0.0, float(note.get("duration", 0.0))),
 				"judged": false,
@@ -540,7 +596,6 @@ func _reset_run_state() -> void:
 	_held_lanes = [false, false, false, false]
 	_active_sustains = [null, null, null, null]
 	_pointer_lanes.clear()
-	_particles.clear()
 	_floating_texts.clear()
 	_hit_flash = [0.0, 0.0, 0.0, 0.0]
 	_shake_strength = 0.0
@@ -656,7 +711,7 @@ func _count_judged_chord_partner(note: Dictionary) -> int:
 		if not other is Dictionary:
 			continue
 		var candidate: Dictionary = other
-		if candidate == note:
+		if is_same(candidate, note):
 			continue
 		if int(candidate.get("lane", -1)) == lane:
 			continue
@@ -674,6 +729,8 @@ func _register_empty_press(lane: int) -> void:
 	_overdrive_energy = maxf(0.0, _overdrive_energy - OVERDRIVE_MISS_PENALTY)
 	_hit_flash[lane] = 0.6
 	_spawn_floating_text("MISS", lane, ThemeFactoryScript.DANGER)
+	if _stage != null and _stage.has_method("trigger_miss"):
+		_stage.trigger_miss(lane)
 	if _audio != null and _audio.has_method("set_instrument_active"):
 		_audio.set_instrument_active(false)
 	_update_hud()
@@ -689,6 +746,8 @@ func _register_miss(lane: int, text: String) -> void:
 	_overdrive_energy = maxf(0.0, _overdrive_energy - OVERDRIVE_MISS_PENALTY)
 	_hit_flash[lane] = 0.6
 	_spawn_floating_text(text, lane, ThemeFactoryScript.DANGER)
+	if _stage != null and _stage.has_method("trigger_miss"):
+		_stage.trigger_miss(lane)
 	if _audio != null and _audio.has_method("set_instrument_active"):
 		_audio.set_instrument_active(false)
 	_update_hud()
@@ -703,6 +762,8 @@ func _register_tail_miss(lane: int) -> void:
 	_crowd = maxf(0.0, _crowd - TAIL_DRAIN * _precision_damage())
 	_hit_flash[lane] = 0.6
 	_spawn_floating_text("MISS", lane, ThemeFactoryScript.DANGER)
+	if _stage != null and _stage.has_method("trigger_miss"):
+		_stage.trigger_miss(lane)
 	if _audio != null and _audio.has_method("set_instrument_active"):
 		_audio.set_instrument_active(false)
 	_update_hud()
@@ -770,16 +831,24 @@ func _find_chord_pair(lane_a: int, lane_b: int) -> Variant:
 # ---------------------------------------------------------------------------
 
 func _process(delta: float) -> void:
-	_update_particles(delta)
 	_update_floating_texts(delta)
 	_animate_instrument(delta)
 	_update_shake(delta)
+	_update_pad_centers()
+	_update_spectrum()
+	_update_stage(delta)
 	if not _run_started or _finished:
 		queue_redraw()
 		return
 
 	var previous := _run_time
-	_run_time += delta
+	if not _manual_clock and _audio != null and _audio.has_method("get_song_time") \
+			and _audio.has_method("is_track_running") and bool(_audio.is_track_running()):
+		var audio_time := float(_audio.get_song_time())
+		# Follow the audible master so the chart and the music never drift.
+		_run_time = clampf(audio_time, 0.0, _run_duration)
+	else:
+		_run_time += delta
 	_tick_sustains(previous, _run_time)
 	_tick_overdrive(delta)
 	_auto_miss(_run_time)
@@ -801,6 +870,8 @@ func _tick_overdrive(delta: float) -> void:
 	if _overdrive_timer <= 0.0:
 		_overdrive_active = false
 		_overdrive_energy = 0.0
+		if _stage != null and _stage.has_method("set_overdrive"):
+			_stage.set_overdrive(false)
 		if _audio != null and _audio.has_method("set_overdrive"):
 			_audio.set_overdrive(false)
 		_spawn_banner("OVERDRIVE OFF")
@@ -819,8 +890,6 @@ func _tick_sustains(from_time: float, to_time: float) -> void:
 				_score += int(round(SUSTAIN_RATE * active_seconds * _score_multiplier()))
 				if _audio != null and _audio.has_method("set_instrument_active"):
 					_audio.set_instrument_active(true)
-				if int(to_time * 4.0) > int(from_time * 4.0):
-					_spawn_sustain_sparks(lane)
 		if to_time >= end_time - 0.001:
 			_score += SUSTAIN_COMPLETE_BONUS * get_multiplier()
 			_active_sustains[lane] = null
@@ -869,64 +938,104 @@ func _update_section() -> void:
 
 
 # ---------------------------------------------------------------------------
-# HUD and input
+# Build — 3D stage + panoramic HUD
 # ---------------------------------------------------------------------------
 
+func _build_stage() -> void:
+	_stage_viewport = SubViewport.new()
+	_stage_viewport.name = "StageViewport"
+	_stage_viewport.size = Vector2i(int(VIEW_WIDTH), int(VIEW_HEIGHT))
+	_stage_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_stage_viewport.msaa_3d = Viewport.MSAA_DISABLED
+	_stage_viewport.scaling_3d_scale = 0.9
+
+	_stage = Stage3DScene.instantiate() as Node3D
+	if _stage == null:
+		_stage = FretboardStage3DScript.new()
+	_stage.name = "FretboardStage3D"
+	if _stage.has_method("configure"):
+		_stage.configure(_piece, _song, _difficulty)
+	_stage_viewport.add_child(_stage)
+
+	_stage_container = SubViewportContainer.new()
+	_stage_container.name = "StageContainer"
+	# Keep the render target at the authored 1280x720 resolution; the whole UI
+	# is scaled by the project stretch mode.
+	_stage_container.stretch = false
+	_stage_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stage_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Draw the 3D world behind this Control's own vector HUD.
+	_stage_container.show_behind_parent = true
+	_stage_container.add_child(_stage_viewport)
+	add_child(_stage_container)
+
+
 func _build_hud() -> void:
-	_score_label = _hud_label("SCORE 0", Vector2(20, 8), Vector2(360, 32), 21,
+	_title_label = _hud_label("", Vector2(24, 18), Vector2(276, 56), 17,
 		ThemeFactoryScript.TEXT, HORIZONTAL_ALIGNMENT_LEFT)
-	_combo_label = _hud_label("COMBO 0 · x1", Vector2(20, 40), Vector2(360, 28), 16,
-		ThemeFactoryScript.ACCENT, HORIZONTAL_ALIGNMENT_LEFT)
-	_crowd_label = _hud_label("CROWD 50%", Vector2(20, 68), Vector2(240, 20), 12,
+	_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+	_crowd_label = _hud_label("CROWD METER", Vector2(30, 424), Vector2(260, 20), 12,
 		ThemeFactoryScript.MUTED, HORIZONTAL_ALIGNMENT_LEFT)
-	_section_label = _hud_label("VERSO", Vector2(400, 8), Vector2(300, 32), 18,
-		ThemeFactoryScript.ACCENT, HORIZONTAL_ALIGNMENT_RIGHT)
-	_section_label.add_theme_stylebox_override(
-		"normal",
-		ThemeFactoryScript.panel_style(
-			Color(ThemeFactoryScript.ACCENT, 0.12),
-			ThemeFactoryScript.ACCENT, 1, 10, 4
-		)
-	)
-	_time_label = _hud_label("00:00", Vector2(400, 40), Vector2(300, 24), 13,
+	_score_label = _hud_label("0", Vector2(30, 486), Vector2(264, 50), 38,
+		ThemeFactoryScript.GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	_combo_label = _hud_label("COMBO 0 · x1", Vector2(30, 540), Vector2(264, 26), 18,
+		ThemeFactoryScript.NEON_CYAN, HORIZONTAL_ALIGNMENT_LEFT)
+	_stars_caption = _hud_label("ESTRELLAS", Vector2(30, 574), Vector2(120, 18), 11,
+		ThemeFactoryScript.MUTED, HORIZONTAL_ALIGNMENT_LEFT)
+
+	_section_label = _hud_label("VERSO", Vector2(1012, 14), Vector2(134, 28), 16,
+		ThemeFactoryScript.GOLD, HORIZONTAL_ALIGNMENT_LEFT)
+	_time_label = _hud_label("00:00 / 00:00", Vector2(1012, 640), Vector2(240, 22), 12,
 		ThemeFactoryScript.MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
 
-	_pause_button = ThemeFactoryScript.make_button("II", "ghost")
-	_pause_button.position = Vector2(626, 66)
-	_pause_button.size = Vector2(74, 30)
-	_pause_button.custom_minimum_size = Vector2(74, 30)
-	_pause_button.add_theme_font_size_override("font_size", 13)
+	_pause_button = ThemeFactoryScript.make_button("PAUSA / SALIR", "ghost")
+	_pause_button.position = Vector2(1140, 14)
+	_pause_button.size = Vector2(116, 30)
+	_pause_button.custom_minimum_size = Vector2(116, 30)
+	_pause_button.add_theme_font_size_override("font_size", 10)
 	_pause_button.tooltip_text = "Pausa / Terminar"
 	_pause_button.pressed.connect(_on_pause_pressed)
 	add_child(_pause_button)
 
-	_overdrive_button = ThemeFactoryScript.make_button("OVERDRIVE 0%", "secondary")
-	_overdrive_button.position = Vector2(452, 160)
-	_overdrive_button.size = Vector2(248, 44)
-	_overdrive_button.custom_minimum_size = Vector2(248, 44)
-	_overdrive_button.add_theme_font_size_override("font_size", 14)
+	_overdrive_button = ThemeFactoryScript.make_button("OVERDRIVE", "primary")
+	_overdrive_button.position = Vector2(1014, 574)
+	_overdrive_button.size = Vector2(240, 56)
+	_overdrive_button.custom_minimum_size = Vector2(240, 56)
+	_overdrive_button.add_theme_font_size_override("font_size", 15)
 	_overdrive_button.tooltip_text = "Activa Overdrive / Star Power (Espacio)"
 	_overdrive_button.pressed.connect(activate_overdrive)
+	_overdrive_button.visible = false
 	add_child(_overdrive_button)
 
-	_banner = _hud_label("", Vector2(40, 300), Vector2(640, 54), 22,
-		ThemeFactoryScript.ACCENT, HORIZONTAL_ALIGNMENT_CENTER)
-	_banner.add_theme_constant_override("outline_size", 5)
+	_banner = _hud_label("", Vector2(340, 84), Vector2(600, 54), 26,
+		ThemeFactoryScript.GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	_banner.add_theme_constant_override("outline_size", 6)
 	_banner.add_theme_color_override("font_outline_color", ThemeFactoryScript.BG)
 	_banner.visible = false
 
 	_instrument_image = TextureRect.new()
 	_instrument_image.position = _instrument_base_position
-	_instrument_image.size = Vector2(250, 180)
-	_instrument_image.pivot_offset = Vector2(125, 90)
+	_instrument_image.size = Vector2(292, 320)
+	_instrument_image.pivot_offset = Vector2(146, 160)
 	_instrument_image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_instrument_image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_instrument_image.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var image_path := str(_piece.get("imagePath", ""))
 	if ResourceLoader.exists(image_path):
 		_instrument_image.texture = load(image_path) as Texture2D
-	_instrument_image.modulate = Color(1.0, 1.0, 1.0, 0.92)
+	_instrument_image.modulate = Color(1.0, 1.0, 1.0, 0.96)
 	add_child(_instrument_image)
+
+	_live_stars.clear()
+	for index in range(3):
+		var star := VectorStarScript.new(38.0, false)
+		star.position = Vector2(30.0 + float(index) * 44.0, 596.0)
+		star.size = Vector2(40, 40)
+		add_child(star)
+		_live_stars.append(star)
+
+	_update_hud()
 
 
 func _hud_label(
@@ -950,36 +1059,33 @@ func _hud_label(
 func _update_hud() -> void:
 	if _score_label == null:
 		return
-	_score_label.text = "SCORE %d" % _score
+	var genre := str(_song.get("genreTag", ""))
+	var artist := str(_song.get("artist", ""))
+	_title_label.text = "%s\n%s%s · %s" % [
+		get_song_title(),
+		(artist + " · ") if not artist.is_empty() else "",
+		genre if not genre.is_empty() else "ROCK",
+		_difficulty.to_upper(),
+	]
+	_score_label.text = "%d" % _score
 	_combo_label.text = "COMBO %d · x%d" % [_combo, get_multiplier()]
-	_crowd_label.text = "CROWD %d%% · %d★" % [int(round(_crowd)), get_live_stars()]
+	_crowd_label.text = "CROWD METER · %d%%" % int(round(_crowd))
 	_section_label.text = _current_section
 	_time_label.text = "%s / %s" % [
 		_format_time(_run_time), _format_time(_run_duration),
 	]
+	var stars := get_live_stars()
+	for index in range(_live_stars.size()):
+		_live_stars[index].set_filled(index < stars)
 	if _overdrive_button != null:
+		var visible := is_overdrive_ready() or _overdrive_active
+		_overdrive_button.visible = visible
 		if _overdrive_active:
 			_overdrive_button.text = "OVERDRIVE x8 · %.1fs" % _overdrive_timer
 			_overdrive_button.disabled = true
 		elif is_overdrive_ready():
-			_overdrive_button.text = "¡OVERDRIVE! · ESPACIO"
+			_overdrive_button.text = "OVERDRIVE · ESPACIO"
 			_overdrive_button.disabled = false
-		else:
-			_overdrive_button.text = "OVERDRIVE %d%%" % int(round(get_overdrive_ratio() * 100.0))
-			_overdrive_button.disabled = true
-		var border := (
-			ThemeFactoryScript.OVERDRIVE_GOLD if _overdrive_active or is_overdrive_ready()
-			else ThemeFactoryScript.BORDER
-		)
-		_overdrive_button.add_theme_stylebox_override(
-			"normal",
-			ThemeFactoryScript.panel_style(
-				Color(ThemeFactoryScript.OVERDRIVE_GOLD, 0.20)
-				if _overdrive_active or is_overdrive_ready()
-				else ThemeFactoryScript.CARD,
-				border, 2, 12, 6
-			)
-		)
 
 
 func _format_time(seconds: float) -> String:
@@ -1037,7 +1143,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _pointer_down(position_value: Vector2, pointer_id: int) -> void:
-	if position_value.y < TOUCH_TOP - 30.0:
+	if position_value.y < TOUCH_TOP - 20.0:
 		return
 	var lane := _lane_for_x(position_value.x)
 	_pointer_lanes[pointer_id] = lane
@@ -1053,18 +1159,72 @@ func _pointer_up(pointer_id: int) -> void:
 
 
 func _lane_for_x(x: float) -> int:
-	if x < 200.0:
-		return 0
-	if x < 360.0:
-		return 1
-	if x < 520.0:
-		return 2
-	return 3
+	var best_lane := 0
+	var best_distance := INF
+	for lane in range(_pad_centers.size()):
+		var distance := absf(x - float(_pad_centers[lane]))
+		if distance < best_distance:
+			best_distance = distance
+			best_lane = lane
+	return best_lane
+
+
+func _update_pad_centers() -> void:
+	if _stage == null or not _stage.has_method("get_camera"):
+		return
+	var camera: Camera3D = _stage.get_camera()
+	if camera == null:
+		return
+	var centers: Array = []
+	for lane in range(LANE_COUNT):
+		var world := Vector3(
+			[-1.65, -0.55, 0.55, 1.65][lane], 0.34, 2.4
+		)
+		var screen := camera.unproject_position(world)
+		centers.append(clampf(screen.x, 360.0, 960.0))
+	centers.sort()
+	var valid := true
+	for index in range(1, centers.size()):
+		if float(centers[index]) <= float(centers[index - 1]) + 1.0:
+			valid = false
+	if not valid:
+		centers = FALLBACK_PAD_CENTERS.duplicate()
+	_pad_centers = centers
 
 
 # ---------------------------------------------------------------------------
 # Visuals
 # ---------------------------------------------------------------------------
+
+func _update_spectrum() -> void:
+	if _audio != null and _audio.has_method("get_spectrum_bands"):
+		_spectrum_bands = _audio.get_spectrum_bands()
+	else:
+		_spectrum_bands = [0.0, 0.0, 0.0, 0.0]
+	var total := 0.0
+	for value: Variant in _spectrum_bands:
+		total += float(value)
+	_spectrum_energy = clampf(total / 4.0, 0.0, 1.0)
+
+
+func get_spectrum_bands() -> Array:
+	return _spectrum_bands
+
+
+func _update_stage(delta: float) -> void:
+	if _stage == null or not _stage.has_method("update_state"):
+		return
+	_stage.update_state(delta, {
+		"run_time": _run_time,
+		"active_sustains": _active_sustains,
+		"overdrive": _overdrive_active,
+		"held_lanes": _held_lanes,
+		"lane_flash": _hit_flash,
+		"shake": _shake_strength * 0.018,
+		"spectrum": _spectrum_bands,
+		"spectrum_energy": _spectrum_energy,
+	})
+
 
 func _animate_instrument(delta: float) -> void:
 	_pulse_time += delta
@@ -1072,14 +1232,16 @@ func _animate_instrument(delta: float) -> void:
 		return
 	var beat := _pulse_time * (TAU * _bpm / 60.0) * 0.5
 	var pulse := sin(beat)
-	_instrument_image.scale = Vector2.ONE * (1.0 + 0.025 * pulse)
-	_instrument_image.rotation = deg_to_rad(-8.0 + 2.0 * pulse)
-	_instrument_image.position = _instrument_base_position + Vector2(0, 4.0 * pulse)
+	_instrument_image.scale = Vector2.ONE * (1.0 + 0.035 * pulse)
+	_instrument_image.rotation = deg_to_rad(-9.0 + 4.0 * pulse)
+	_instrument_image.position = _instrument_base_position + Vector2(0, 6.0 * pulse)
 
 
 func _trigger_shake(amount: float) -> void:
 	_shake_strength = maxf(_shake_strength, amount)
 	_shake_time += 0.13
+	if _stage != null and _stage.has_method("shake"):
+		_stage.shake(amount * 0.02)
 
 
 func _update_shake(delta: float) -> void:
@@ -1088,31 +1250,10 @@ func _update_shake(delta: float) -> void:
 		_shake_strength = 0.0
 
 
-func _shake_offset() -> Vector2:
-	if _shake_strength <= 0.0:
-		return Vector2.ZERO
-	return Vector2(
-		sin(_shake_time * 97.0) * _shake_strength,
-		cos(_shake_time * 83.0) * _shake_strength
-	)
-
-
 func _spawn_hit_effects(lane: int, judgment: String) -> void:
 	var color: Color = ThemeFactoryScript.LANE_COLORS[lane] if lane < 4 else ThemeFactoryScript.ACCENT
-	var origin := Vector2(_lane_center_bottom(lane), HIT_Y)
-	_visual_rng.seed = hash(Vector2i(lane, int(_run_time * 1000.0)))
-	for _i in range(16):
-		var angle := _visual_rng.randf_range(-PI, 0.0)
-		var speed := _visual_rng.randf_range(120.0, 360.0)
-		var life := _visual_rng.randf_range(0.35, 0.75)
-		_particles.append({
-			"pos": origin + Vector2(_visual_rng.randf_range(-14.0, 14.0), 0.0),
-			"vel": Vector2(cos(angle), sin(angle)) * speed,
-			"life": life,
-			"max": life,
-			"color": color,
-			"size": _visual_rng.randf_range(3.0, 8.0),
-		})
+	if _stage != null and _stage.has_method("trigger_hit"):
+		_stage.trigger_hit(lane, judgment)
 	_spawn_floating_text(
 		"PERFECT!" if judgment == "PERFECT" else ("CHORD!" if judgment == "CHORD" else "GOOD"),
 		lane,
@@ -1120,31 +1261,10 @@ func _spawn_hit_effects(lane: int, judgment: String) -> void:
 	)
 
 
-func _spawn_sustain_sparks(lane: int) -> void:
-	if lane < 0 or lane >= LANE_COUNT:
-		return
-	_hit_flash[lane] = maxf(float(_hit_flash[lane]), 0.35)
-	var color: Color = ThemeFactoryScript.LANE_COLORS[lane]
-	var origin := Vector2(_lane_center_bottom(lane), HIT_Y)
-	_visual_rng.seed = hash(Vector2i(lane, int(_run_time * 250.0)))
-	for _i in range(3):
-		var angle := _visual_rng.randf_range(-PI * 0.85, -PI * 0.15)
-		var speed := _visual_rng.randf_range(70.0, 170.0)
-		var life := _visual_rng.randf_range(0.18, 0.36)
-		_particles.append({
-			"pos": origin + Vector2(_visual_rng.randf_range(-12.0, 12.0), 0.0),
-			"vel": Vector2(cos(angle), sin(angle)) * speed,
-			"life": life,
-			"max": life,
-			"color": color,
-			"size": _visual_rng.randf_range(2.0, 4.5),
-		})
-
-
 func _spawn_floating_text(text: String, lane: int, color: Color) -> void:
 	_floating_texts.append({
 		"text": text,
-		"pos": Vector2(_lane_center_bottom(lane), HIT_Y - 62.0),
+		"pos": Vector2(float(_pad_centers[clampi(lane, 0, 3)]), TOUCH_TOP - 44.0),
 		"life": 0.8,
 		"max": 0.8,
 		"color": color,
@@ -1155,21 +1275,6 @@ func _spawn_banner(text: String) -> void:
 	_show_banner(text)
 
 
-func _update_particles(delta: float) -> void:
-	for i in range(_particles.size() - 1, -1, -1):
-		var particle: Dictionary = _particles[i]
-		particle["life"] = float(particle["life"]) - delta
-		if float(particle["life"]) <= 0.0:
-			_particles.remove_at(i)
-			continue
-		var velocity: Vector2 = particle["vel"]
-		velocity.y += 520.0 * delta
-		particle["vel"] = velocity
-		particle["pos"] = (particle["pos"] as Vector2) + velocity * delta
-	for lane in range(LANE_COUNT):
-		_hit_flash[lane] = maxf(0.0, float(_hit_flash[lane]) - delta * 3.2)
-
-
 func _update_floating_texts(delta: float) -> void:
 	for i in range(_floating_texts.size() - 1, -1, -1):
 		var item: Dictionary = _floating_texts[i]
@@ -1178,6 +1283,8 @@ func _update_floating_texts(delta: float) -> void:
 			_floating_texts.remove_at(i)
 			continue
 		item["pos"] = (item["pos"] as Vector2) + Vector2(0, -55.0 * delta)
+	for lane in range(LANE_COUNT):
+		_hit_flash[lane] = maxf(0.0, float(_hit_flash[lane]) - delta * 3.2)
 
 
 func _show_banner(text: String) -> void:
@@ -1199,85 +1306,156 @@ func _hide_banner() -> void:
 		_banner.visible = false
 
 
-func _lane_center_top(lane: int) -> float:
-	return 360.0 - TOP_WIDTH * 0.5 + TOP_WIDTH * (float(lane) + 0.5) / 4.0
-
-
-func _lane_center_bottom(lane: int) -> float:
-	return 360.0 - HIT_WIDTH * 0.5 + HIT_WIDTH * (float(lane) + 0.5) / 4.0
-
-
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), ThemeFactoryScript.BG, true)
-
-	# Atmospheric studio glow behind the instrument.
-	draw_circle(Vector2(566, 190), 245.0, Color(0.12, 0.08, 0.18, 0.35))
-	draw_circle(Vector2(160, 125), 150.0, Color(0.05, 0.08, 0.12, 0.30))
-	draw_line(Vector2(0, TOP_Y), Vector2(720, TOP_Y), Color(1, 1, 1, 0.05), 1.0)
-
-	_draw_progress_bar()
-	_draw_crowd_bar()
-	_draw_overdrive_bar()
+	_draw_left_panel()
+	_draw_right_panel()
+	_draw_spectrum()
 	_draw_combo_background()
-
-	var shake := _shake_offset()
-	draw_set_transform(shake, 0.0, Vector2.ONE)
-	_draw_fretboard()
-	_draw_notes()
-	_draw_particles()
+	_draw_pads()
 	_draw_floating_texts()
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-func _draw_progress_bar() -> void:
-	var rect := Rect2(20.0, 96.0, 680.0, 14.0)
-	draw_rect(rect, Color(0.0, 0.0, 0.0, 0.55), true)
-	var ratio := get_progress_ratio()
+func _draw_left_panel() -> void:
+	var panel := LEFT_PANEL_RECT
+	draw_rect(panel, Color(ThemeFactoryScript.BG, 0.34), true)
+	draw_rect(panel, Color(ThemeFactoryScript.NEON_CYAN, 0.40), false, 1.5)
+	# Podium glow under the protagonist guitar.
+	var podium_center := Vector2(panel.position.x + panel.size.x * 0.5, 408.0)
+	draw_circle(podium_center, 150.0, Color(ThemeFactoryScript.NEON_MAGENTA, 0.09))
+	draw_circle(podium_center, 96.0, Color(ThemeFactoryScript.NEON_CYAN, 0.07))
+	# Score card.
+	var card := Rect2(24, 416, 276, 284)
+	draw_rect(card, Color(ThemeFactoryScript.BG, 0.58), true)
+	draw_rect(card, Color(ThemeFactoryScript.NEON_CYAN, 0.35), false, 1.5)
+	# Crowd meter.
+	var crowd_rect := Rect2(30, 446, 264, 16)
+	draw_rect(crowd_rect, Color(0.0, 0.0, 0.0, 0.62), true)
+	var ratio := clampf(_crowd / 100.0, 0.0, 1.0)
+	var fill := Color("#00FF66")
+	if _crowd < 30.0:
+		fill = ThemeFactoryScript.DANGER
+	elif _crowd < 60.0:
+		fill = ThemeFactoryScript.AMBER
 	if ratio > 0.0:
-		draw_rect(
-			Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)),
-			ThemeFactoryScript.ACCENT, true
+		draw_rect(Rect2(crowd_rect.position,
+			Vector2(crowd_rect.size.x * ratio, crowd_rect.size.y)), fill, true)
+		draw_rect(Rect2(crowd_rect.position,
+			Vector2(crowd_rect.size.x * ratio, 4.0)),
+			Color(fill, 0.55), true)
+	draw_rect(crowd_rect, Color(1, 1, 1, 0.22), false, 1.0)
+	# Score separator.
+	draw_line(Vector2(30, 478), Vector2(294, 478),
+		Color(ThemeFactoryScript.NEON_CYAN, 0.35), 1.0)
+	# Star caption underline.
+	draw_line(Vector2(30, 592), Vector2(162, 592),
+		Color(ThemeFactoryScript.GOLD, 0.30), 1.0)
+
+
+func _draw_right_panel() -> void:
+	var panel := RIGHT_PANEL_RECT
+	draw_rect(panel, Color(ThemeFactoryScript.BG, 0.34), true)
+	draw_rect(panel, Color(ThemeFactoryScript.NEON_CYAN, 0.40), false, 1.5)
+
+	# Guitar-Flash vertical song progress.
+	var progress_rect := Rect2(1024, 54, 30, 486)
+	draw_rect(progress_rect, Color(0.0, 0.0, 0.0, 0.62), true)
+	var ratio := get_progress_ratio()
+	var fill_height := progress_rect.size.y * ratio
+	if fill_height > 0.0:
+		draw_rect(Rect2(
+			Vector2(progress_rect.position.x, progress_rect.position.y
+				+ progress_rect.size.y - fill_height),
+			Vector2(progress_rect.size.x, fill_height)
+		), ThemeFactoryScript.GOLD, true)
+	draw_rect(progress_rect, Color(1, 1, 1, 0.20), false, 1.0)
+	# Section markers and labels.
+	for index in range(SECTION_NAMES.size()):
+		var section_ratio := 1.0 - float(index) / float(SECTION_NAMES.size())
+		var marker_y := progress_rect.position.y + progress_rect.size.y * section_ratio
+		if index == 0:
+			marker_y = progress_rect.position.y + progress_rect.size.y - 1.0
+		draw_line(
+			Vector2(progress_rect.position.x - 4.0, marker_y),
+			Vector2(progress_rect.position.x + progress_rect.size.x + 4.0, marker_y),
+			Color(1, 1, 1, 0.28), 1.0
 		)
-	draw_rect(rect, Color(1, 1, 1, 0.18), false, 1.0)
+		var label_y := marker_y - 14.0
+		var is_current: bool = str(SECTION_NAMES[index]) == _current_section
+		_draw_text(SECTION_NAMES[index], Vector2(1100, label_y + 14.0),
+			Color(ThemeFactoryScript.GOLD if is_current else ThemeFactoryScript.MUTED),
+			11 if not is_current else 13)
+
+	# Overdrive vertical meter.
+	var od_rect := Rect2(1066, 54, 26, 486)
+	draw_rect(od_rect, Color(0.0, 0.0, 0.0, 0.62), true)
+	var od_ratio := get_overdrive_ratio()
+	var od_fill := od_rect.size.y * od_ratio
+	if od_fill > 0.0:
+		var od_color := ThemeFactoryScript.NEON_CYAN
+		if _overdrive_active or is_overdrive_ready():
+			od_color = ThemeFactoryScript.OVERDRIVE_GOLD
+		draw_rect(Rect2(
+			Vector2(od_rect.position.x, od_rect.position.y
+				+ od_rect.size.y - od_fill),
+			Vector2(od_rect.size.x, od_fill)
+		), od_color, true)
+	draw_rect(od_rect, Color(1, 1, 1, 0.20), false, 1.0)
+	if is_overdrive_ready() and not _overdrive_active:
+		var glow := 0.35 + 0.35 * sin(_pulse_time * 9.0)
+		draw_rect(od_rect.grow(5.0), Color(ThemeFactoryScript.OVERDRIVE_GOLD, glow), false, 2.0)
+	_draw_text("OD %d%%" % int(round(od_ratio * 100.0)), Vector2(1066, 556),
+		ThemeFactoryScript.NEON_CYAN, 10)
+
+	_draw_text("VERSO → CORO → SOLO → ENCORE", Vector2(1014, 664),
+		ThemeFactoryScript.MUTED, 9)
+	draw_line(Vector2(1014, 632), Vector2(1254, 632),
+		Color(ThemeFactoryScript.NEON_CYAN, 0.30), 1.0)
+
+
+## Real-time spectrometer: 48 bars driven by the Master bus analyser.
+func _draw_spectrum() -> void:
+	if _spectrum_bands.size() < 4:
+		return
+	var bars := 48
+	var origin := Vector2(338.0, 20.0)
+	var width := 604.0
+	var max_height := 30.0
+	var step := width / float(bars)
+	var colors: Array = ThemeFactoryScript.LANE_COLORS
+	for index in range(bars):
+		var position := float(index) / float(bars - 1)
+		var band_position := position * 3.0
+		var band_index := clampi(int(band_position), 0, 3)
+		var next_index := clampi(band_index + 1, 0, 3)
+		var blend := band_position - float(band_index)
+		var level := lerpf(
+			float(_spectrum_bands[band_index]),
+			float(_spectrum_bands[next_index]),
+			blend
+		)
+		# Keep the display alive during quiet passages.
+		level = maxf(level, 0.05 + 0.14 * sin(_pulse_time * 2.2 + position * 8.0) ** 2)
+		var height := maxf(2.0, max_height * clampf(level, 0.0, 1.0))
+		var color: Color = colors[band_index]
+		var rect := Rect2(
+			origin.x + float(index) * step,
+			origin.y + max_height - height,
+			maxf(2.0, step - 2.0),
+			height
+		)
+		draw_rect(rect, Color(color, 0.35 + 0.55 * level), true)
+		draw_rect(rect, Color(1.0, 1.0, 1.0, 0.18 + 0.30 * level), false, 1.0)
+	_draw_text("LIVE SPECTRUM", Vector2(338.0, 14.0),
+		Color(ThemeFactoryScript.MUTED, 0.9), 9)
+
+
+func _draw_text(text: String, position_value: Vector2, color: Color,
+		font_size: int = 12) -> void:
 	var font := ThemeDB.fallback_font
 	if font == null:
 		return
-	var stars := get_live_stars()
-	for index in range(3):
-		var x := 610.0 + index * 32.0
-		var text := "★" if index < stars else "☆"
-		draw_string(
-			font, Vector2(x, 113.0), text, HORIZONTAL_ALIGNMENT_LEFT,
-			28.0, 18, ThemeFactoryScript.OVERDRIVE_GOLD if index < stars else Color(1, 1, 1, 0.30)
-		)
-
-
-func _draw_crowd_bar() -> void:
-	var rect := Rect2(20.0, 122.0, 300.0, 12.0)
-	draw_rect(rect, Color(0.0, 0.0, 0.0, 0.55), true)
-	var ratio := clampf(_crowd / 100.0, 0.0, 1.0)
-	var fill_color := Color("#22C55E")
-	if _crowd < 30.0:
-		fill_color = ThemeFactoryScript.DANGER
-	elif _crowd < 60.0:
-		fill_color = ThemeFactoryScript.ACCENT
-	if ratio > 0.0:
-		draw_rect(Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)), fill_color, true)
-	draw_rect(rect, Color(1, 1, 1, 0.18), false, 1.0)
-
-
-func _draw_overdrive_bar() -> void:
-	var rect := Rect2(20.0, 144.0, 300.0, 12.0)
-	draw_rect(rect, Color(0.0, 0.0, 0.0, 0.55), true)
-	var ratio := get_overdrive_ratio()
-	var fill := ThemeFactoryScript.OVERDRIVE_CYAN
-	if _overdrive_active:
-		fill = ThemeFactoryScript.OVERDRIVE_GOLD
-	elif is_overdrive_ready():
-		fill = ThemeFactoryScript.OVERDRIVE_GOLD
-	if ratio > 0.0:
-		draw_rect(Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)), fill, true)
-	draw_rect(rect, Color(1, 1, 1, 0.20), false, 1.0)
+	draw_string(font, position_value, text, HORIZONTAL_ALIGNMENT_LEFT,
+		-1.0, font_size, color)
 
 
 func _draw_combo_background() -> void:
@@ -1286,157 +1464,39 @@ func _draw_combo_background() -> void:
 	var font := ThemeDB.fallback_font
 	if font == null:
 		return
-	var color := Color(ThemeFactoryScript.OVERDRIVE_GOLD if _overdrive_active else ThemeFactoryScript.ACCENT, 0.09)
-	draw_string(
-		font, Vector2(0, 760), "%dx" % _combo, HORIZONTAL_ALIGNMENT_CENTER,
-		720.0, 190, color
+	var text := "%dx" % _combo
+	var beat_pulse := 0.5 + 0.5 * sin(_pulse_time * TAU * _bpm / 60.0)
+	var color := Color(
+		ThemeFactoryScript.OVERDRIVE_GOLD if _overdrive_active else ThemeFactoryScript.NEON_CYAN,
+		0.12 + 0.12 * beat_pulse
 	)
+	var font_size := 188 + int(round(10.0 * beat_pulse))
+	draw_string_outline(font, Vector2(330, 520), text,
+		HORIZONTAL_ALIGNMENT_CENTER, 620.0, font_size, 12,
+		Color(ThemeFactoryScript.BG, 0.22))
+	draw_string(font, Vector2(330, 520), text,
+		HORIZONTAL_ALIGNMENT_CENTER, 620.0, font_size, color)
 
 
-func _draw_fretboard() -> void:
-	var top_half := TOP_WIDTH * 0.5
-	var bottom_half := HIT_WIDTH * 0.5
-	var board := PackedVector2Array([
-		Vector2(360 - top_half, TOP_Y),
-		Vector2(360 + top_half, TOP_Y),
-		Vector2(360 + bottom_half, HIT_Y),
-		Vector2(360 - bottom_half, HIT_Y),
-	])
-	draw_colored_polygon(board, Color("#12151B"))
-
-	for lane in range(LANE_COUNT):
-		var lane_color: Color = ThemeFactoryScript.LANE_COLORS[lane]
-		var top_left := 360.0 - top_half + TOP_WIDTH * float(lane) / 4.0
-		var top_right := 360.0 - top_half + TOP_WIDTH * float(lane + 1) / 4.0
-		var bottom_left := 360.0 - bottom_half + HIT_WIDTH * float(lane) / 4.0
-		var bottom_right := 360.0 - bottom_half + HIT_WIDTH * float(lane + 1) / 4.0
-		draw_colored_polygon(PackedVector2Array([
-			Vector2(top_left, TOP_Y),
-			Vector2(top_right, TOP_Y),
-			Vector2(bottom_right, HIT_Y),
-			Vector2(bottom_left, HIT_Y),
-		]), Color(lane_color, 0.075))
-
-	# Perspective lane separators (gold/cyan during Overdrive).
-	var edge_color := Color(1, 1, 1, 0.12)
-	if _overdrive_active:
-		edge_color = Color(ThemeFactoryScript.OVERDRIVE_GOLD, 0.55)
-	for lane_edge in range(5):
-		var x_top := 360.0 - top_half + TOP_WIDTH * float(lane_edge) / 4.0
-		var x_bottom := 360.0 - bottom_half + HIT_WIDTH * float(lane_edge) / 4.0
-		draw_line(Vector2(x_top, TOP_Y), Vector2(x_bottom, HIT_Y), edge_color, 2.0)
-
-	# Animated frets: a line every two beats, moving in perspective.
-	var span := 12.0
-	var phase := fmod(_run_time / maxf(0.001, _beat_period * 2.0), 1.0)
-	for k in range(int(span)):
-		var p := clampf((float(k) + phase) / span, 0.0, 1.0)
-		var pv := pow(p, 1.85)
-		var y := lerpf(TOP_Y, HIT_Y, pv)
-		var half := lerpf(top_half, bottom_half, pv)
-		var fret_color := Color(1, 1, 1, 0.06 + 0.11 * pv)
-		if _overdrive_active:
-			fret_color = Color(ThemeFactoryScript.OVERDRIVE_CYAN, 0.12 + 0.20 * pv)
-		draw_line(Vector2(360.0 - half, y), Vector2(360.0 + half, y), fret_color, 2.0)
-
-	draw_line(Vector2(40, HIT_Y), Vector2(680, HIT_Y), Color(1, 1, 1, 0.45), 3.0)
-
+func _draw_pads() -> void:
 	var font := ThemeDB.fallback_font
 	for lane in range(LANE_COUNT):
-		var center := _lane_center_bottom(lane)
+		var center := float(_pad_centers[lane])
 		var lane_color: Color = ThemeFactoryScript.LANE_COLORS[lane]
-		var touch_rect := Rect2(center - 90.0, TOUCH_TOP, 180.0,
-			TOUCH_BOTTOM - TOUCH_TOP)
-		draw_rect(touch_rect, Color(lane_color, 0.035), true)
-		draw_rect(touch_rect, Color(lane_color, 0.12), false, 1.0)
-
-		if float(_hit_flash[lane]) > 0.0:
-			draw_circle(Vector2(center, HIT_Y), 38.0 + float(_hit_flash[lane]) * 30.0,
-				Color(lane_color, 0.30 * float(_hit_flash[lane])))
-		draw_circle(Vector2(center, HIT_Y), 38.0, Color(lane_color, 0.18))
-		draw_circle(Vector2(center, HIT_Y), 31.0, Color("#0B0D10"))
-		draw_arc(Vector2(center, HIT_Y), 34.0, 0.0, TAU, 48, lane_color, 3.0)
-
-		if _overdrive_active:
-			# Gold/cyan ring plus little flames on every receptor.
-			draw_arc(Vector2(center, HIT_Y), 43.0, 0.0, TAU, 48,
-				ThemeFactoryScript.OVERDRIVE_GOLD, 3.0)
-			var flicker := 0.65 + 0.35 * sin(_pulse_time * 17.0 + float(lane))
-			for flame in range(3):
-				var fx := center - 20.0 + float(flame) * 20.0
-				var fh := 24.0 + 10.0 * sin(_pulse_time * 13.0 + float(flame) * 1.7)
-				draw_colored_polygon(PackedVector2Array([
-					Vector2(fx - 7.0, HIT_Y - 36.0),
-					Vector2(fx, HIT_Y - 36.0 - fh * flicker),
-					Vector2(fx + 7.0, HIT_Y - 36.0),
-				]), Color(ThemeFactoryScript.OVERDRIVE_FLAME, 0.72))
-
+		var pad := Rect2(center - 66.0, TOUCH_TOP, 132.0, 128.0)
+		var flash := float(_hit_flash[lane])
+		draw_rect(pad, Color(lane_color, 0.10 + 0.16 * flash), true)
+		draw_rect(pad, Color(lane_color, 0.45 + 0.40 * flash), false,
+			2.0 + 2.0 * flash)
+		# Luminous inner core.
+		draw_circle(Vector2(center, TOUCH_TOP + 46.0), 34.0 + 10.0 * flash,
+			Color(lane_color, 0.22 + 0.38 * flash))
+		draw_circle(Vector2(center, TOUCH_TOP + 46.0), 24.0,
+			Color(lane_color, 0.55))
 		if font != null:
-			draw_string(font, Vector2(center - 30.0, 1238.0),
+			draw_string(font, Vector2(center - 30.0, TOUCH_TOP + 104.0),
 				str(ThemeFactoryScript.LANE_KEYS[lane]),
-				HORIZONTAL_ALIGNMENT_CENTER, 60.0, 25, lane_color)
-
-
-func _draw_notes() -> void:
-	var travel := maxf(0.7, _beat_period * 4.0)
-	for item: Variant in _notes:
-		var note: Dictionary = item
-		var lane := int(note.get("lane", 0))
-		# A sustain that is currently held keeps its tail visible even though
-		# its head has already been judged.
-		var is_active_sustain: bool = _active_sustains[lane] == note
-		if bool(note.get("judged", false)) and not is_active_sustain:
-			continue
-		var delta := float(note.get("time", 0.0)) - _run_time
-		if delta > travel or (delta < -0.35 and not is_active_sustain):
-			continue
-		var lane_color: Color = ThemeFactoryScript.LANE_COLORS[lane]
-		var p := clampf(1.0 - delta / travel, 0.0, 1.0)
-		var pv := pow(p, 1.85)
-		var x := lerpf(_lane_center_top(lane), _lane_center_bottom(lane), pv)
-		var y := lerpf(TOP_Y, HIT_Y, pv)
-		var radius := lerpf(11.0, 27.0, pv)
-
-		var duration := float(note.get("duration", 0.0))
-		if duration >= 0.45:
-			var end_time := float(note["time"]) + duration
-			var end_p := clampf(1.0 - (end_time - _run_time) / travel, 0.0, 1.0)
-			var end_pv := pow(end_p, 1.85)
-			var end_x := lerpf(_lane_center_top(lane), _lane_center_bottom(lane), end_pv)
-			var end_y := lerpf(TOP_Y, HIT_Y, end_pv)
-			var tail_w := lerpf(7.0, 17.0, pv)
-			var end_w := lerpf(5.0, 13.0, end_pv)
-			draw_colored_polygon(PackedVector2Array([
-				Vector2(x - tail_w, y),
-				Vector2(x + tail_w, y),
-				Vector2(end_x + end_w, end_y),
-				Vector2(end_x - end_w, end_y),
-			]), Color(lane_color, 0.24))
-			# Vibrato beam: a bright zig-zag along the sustain body.
-			var segments := 7
-			var previous := Vector2(x, y)
-			for segment in range(1, segments + 1):
-				var ratio := float(segment) / float(segments)
-				var point := Vector2(
-					lerpf(x, end_x, ratio) + sin(ratio * TAU * 3.0 + _pulse_time * 11.0) * 6.0,
-					lerpf(y, end_y, ratio)
-				)
-				draw_line(previous, point, Color(lane_color, 0.55), 2.0)
-				previous = point
-
-		draw_circle(Vector2(x, y), radius * 2.05, Color(lane_color, 0.10))
-		draw_circle(Vector2(x, y), radius * 1.35, Color(lane_color, 0.28))
-		draw_circle(Vector2(x, y), radius, lane_color)
-		draw_circle(Vector2(x, y), radius * 0.45, Color(1, 1, 1, 0.96))
-
-
-func _draw_particles() -> void:
-	for item: Variant in _particles:
-		var particle: Dictionary = item
-		var ratio := clampf(float(particle["life"]) / float(particle["max"]), 0.0, 1.0)
-		var color: Color = particle["color"]
-		draw_circle(particle["pos"] as Vector2, float(particle["size"]) * ratio,
-			Color(color, ratio))
+				HORIZONTAL_ALIGNMENT_CENTER, 60.0, 24, lane_color)
 
 
 func _draw_floating_texts() -> void:
@@ -1448,8 +1508,8 @@ func _draw_floating_texts() -> void:
 		var ratio := clampf(float(text_item["life"]) / float(text_item["max"]), 0.0, 1.0)
 		var color: Color = text_item["color"]
 		var pos: Vector2 = text_item["pos"]
-		draw_string(font, pos, str(text_item["text"]),
-			HORIZONTAL_ALIGNMENT_CENTER, 220.0, 23,
+		draw_string(font, pos - Vector2(110, 0), str(text_item["text"]),
+			HORIZONTAL_ALIGNMENT_CENTER, 220.0, 24,
 			Color(color, ratio))
 
 

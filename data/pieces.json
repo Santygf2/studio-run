@@ -13,7 +13,7 @@
     "isStrongVolume": false,
     "unlockLevel": 1,
     "productSlug": "squier-classic-vibe-60s-telecaster",
-    "stemPath": "res://assets/audio/songs/lead_classic_rock.ogg"
+    "stemPath": "res://assets/audio/songs/smoke_on_the_water.ogg"
   },
   {
     "id": "squier_tele_olympic_white",
@@ -29,7 +29,7 @@
     "isStrongVolume": false,
     "unlockLevel": 1,
     "productSlug": "squier-classic-vibe-60s-telecaster",
-    "stemPath": "res://assets/audio/songs/lead_classic_rock.ogg"
+    "stemPath": "res://assets/audio/songs/back_in_black.ogg"
   },
   {
     "id": "mi_primera_guitarra",
@@ -45,7 +45,7 @@
     "isStrongVolume": false,
     "unlockLevel": 2,
     "productSlug": "mi-primera-guitarra",
-    "stemPath": "res://assets/audio/songs/lead_classic_rock.ogg"
+    "stemPath": "res://assets/audio/songs/sweet_child.ogg"
   },
   {
     "id": "fender_strat_black",
@@ -61,7 +61,7 @@
     "isStrongVolume": false,
     "unlockLevel": 2,
     "productSlug": "fender-player-ii-stratocaster",
-    "stemPath": "res://assets/audio/songs/lead_sweet_child.ogg"
+    "stemPath": "res://assets/audio/songs/hotel_california.ogg"
   },
   {
     "id": "fender_strat_sunburst",
@@ -77,7 +77,7 @@
     "isStrongVolume": false,
     "unlockLevel": 2,
     "productSlug": "fender-player-ii-stratocaster",
-    "stemPath": "res://assets/audio/songs/lead_sweet_child.ogg"
+    "stemPath": "res://assets/audio/songs/master_of_puppets.ogg"
   },
   {
     "id": "fender_strat_left_black",
@@ -93,7 +93,7 @@
     "isStrongVolume": false,
     "unlockLevel": 3,
     "productSlug": "fender-player-ii-stratocaster",
-    "stemPath": "res://assets/audio/songs/lead_sweet_child.ogg"
+    "stemPath": "res://assets/audio/songs/through_the_fire.ogg"
   },
   {
     "id": "fender_tele_left_black",
@@ -109,7 +109,7 @@
     "isStrongVolume": false,
     "unlockLevel": 3,
     "productSlug": "fender-player-ii-telecaster-left-handed",
-    "stemPath": "res://assets/audio/songs/lead_thunder_riff.ogg"
+    "stemPath": "res://assets/audio/songs/smoke_on_the_water.ogg"
   },
   {
     "id": "fender_strat_backstage",
@@ -125,7 +125,7 @@
     "isStrongVolume": false,
     "unlockLevel": 4,
     "productSlug": "fender-player-ii-stratocaster",
-    "stemPath": "res://assets/audio/songs/lead_thunder_riff.ogg"
+    "stemPath": "res://assets/audio/songs/back_in_black.ogg"
   },
   {
     "id": "gibson_lp_goldtop",
@@ -141,7 +141,7 @@
     "isStrongVolume": false,
     "unlockLevel": 5,
     "productSlug": "gibson-les-paul-standard-50s",
-    "stemPath": "res://assets/audio/songs/lead_master_riffs.ogg"
+    "stemPath": "res://assets/audio/songs/sweet_child.ogg"
   },
   {
     "id": "gibson_lp_cherry",
@@ -157,7 +157,7 @@
     "isStrongVolume": false,
     "unlockLevel": 6,
     "productSlug": "gibson-les-paul-standard-50s",
-    "stemPath": "res://assets/audio/songs/lead_master_riffs.ogg"
+    "stemPath": "res://assets/audio/songs/hotel_california.ogg"
   },
   {
     "id": "fender_strat_stage",
@@ -173,7 +173,7 @@
     "isStrongVolume": true,
     "unlockLevel": 7,
     "productSlug": "fender-player-ii-stratocaster",
-    "stemPath": "res://assets/audio/songs/lead_canon_rock.ogg"
+    "stemPath": "res://assets/audio/songs/master_of_puppets.ogg"
   },
   {
     "id": "gibson_lp_stage",
@@ -189,6 +189,6 @@
     "isStrongVolume": true,
     "unlockLevel": 8,
     "productSlug": "gibson-les-paul-standard-50s",
-    "stemPath": "res://assets/audio/songs/lead_canon_rock.ogg"
+    "stemPath": "res://assets/audio/songs/through_the_fire.ogg"
   }
 ]

@@ -4,38 +4,46 @@ extends RefCounted
 ## "Mansión Instrumental" visual language for Studio Run.
 ## Everything is code-built so the project never depends on external assets.
 
-const BG := Color("#0F1115")
-const CARD := Color("#181B20")
-const BORDER := Color("#262B34")
-const TEXT := Color("#F3F4F6")
-const MUTED := Color("#9CA3AF")
-const ACCENT := Color("#F59E0B")
-const DANGER := Color("#EF4444")
-const SILHOUETTE := Color("#0B0D10")
+const BG := Color("#080A12")
+const CARD := Color("#111625CC")
+const BORDER := Color("#00D4FF")
+const TEXT := Color("#F4F7FF")
+const MUTED := Color("#8FA2C7")
+const ACCENT := Color("#FFE600")
+const DANGER := Color("#FF1E56")
+const SILHOUETTE := Color("#0B0F1A")
+
+## Overdrive 3D cyberpunk-rock palette.
+const NEON_CYAN := Color("#00D4FF")
+const NEON_MAGENTA := Color("#FF1E56")
+const GOLD := Color("#FFE600")
+const AMBER := Color("#F59E0B")
+const DARK_DEEP := Color("#080A12")
+const PANEL_TRANSLUCENT := Color("#111625CC")
 
 const RARITY_COLORS := {
 	"COMMON": Color("#6B7280"),
-	"UNCOMMON": Color("#3B82F6"),
-	"RARE": Color("#A855F7"),
-	"LEGENDARY": Color("#F59E0B"),
+	"UNCOMMON": Color("#00D4FF"),
+	"RARE": Color("#B026FF"),
+	"LEGENDARY": Color("#FFE600"),
 }
 
 ## Guitar Flash Edition neon lane palette and keyboard labels.
 const LANE_COLORS := [
-	Color("#FF2A55"),  # Rojo neón
-	Color("#00E676"),  # Verde neón
-	Color("#00B0FF"),  # Azul neón
-	Color("#FFD600"),  # Amarillo neón
+	Color("#FF1E56"),  # Rojo neón (A)
+	Color("#00FF66"),  # Verde neón (S)
+	Color("#00D4FF"),  # Azul cian (D)
+	Color("#FFE600"),  # Amarillo/oro (F)
 ]
 const LANE_KEYS := ["A", "S", "D", "F"]
-const OVERDRIVE_GOLD := Color("#FFC400")
-const OVERDRIVE_CYAN := Color("#00E5FF")
-const OVERDRIVE_FLAME := Color("#FF6D00")
+const OVERDRIVE_GOLD := Color("#FFE600")
+const OVERDRIVE_CYAN := Color("#00D4FF")
+const OVERDRIVE_FLAME := Color("#FF8A00")
 const STAT_COLORS := {
-	"style": Color("#F59E0B"),
-	"sound": Color("#3B82F6"),
-	"ease": Color("#22C55E"),
-	"precision": Color("#A855F7"),
+	"style": Color("#FFE600"),
+	"sound": Color("#00D4FF"),
+	"ease": Color("#00FF66"),
+	"precision": Color("#FF1E56"),
 }
 const STAT_LABELS := {
 	"style": "STYLE",

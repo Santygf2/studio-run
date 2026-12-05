@@ -20,3 +20,6 @@ export/
 .DS_Store
 Thumbs.db
 *~
+
+# Real-song masters are processed into assets/audio/songs/*.ogg
+raw_songs/

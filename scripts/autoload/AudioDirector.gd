@@ -89,6 +89,10 @@ var _studios_by_genre: Dictionary = {}  # genre -> bpm
 var _songs_by_id: Dictionary = {}
 var _song_id := ""
 var _overdrive_active := false
+## Overdrive 3D: the six real songs are one complete 65 s master, not a pair
+## of loops. `_single_track` changes the clock and the overdrive gain path.
+var _single_track := false
+var _song_duration := 0.0
 
 var _running := false
 var _clock_start_usec := 0
@@ -99,9 +103,22 @@ var _preview_token := 0
 var _preview_active := false
 var _preview_saved_db: Dictionary = {}  # AudioStreamPlayer -> float
 
+## Live spectrum analyser attached to the Master bus. Stage3D reads the four
+## band magnitudes every frame to make the subwoofers throb with the mix.
+var _spectrum_instance: Variant = null
+var _spectrum_effect_index := -1
+var _spectrum_attempted := false
+const SPECTRUM_BANDS := [
+	Vector2(30.0, 160.0),
+	Vector2(160.0, 500.0),
+	Vector2(500.0, 1800.0),
+	Vector2(1800.0, 9000.0),
+]
+
 
 func _ready() -> void:
 	_ensure_ready()
+	_ensure_spectrum()
 	set_process(true)
 
 
@@ -115,7 +132,11 @@ func _process(delta: float) -> void:
 # Guitar Flash Edition public API — song playback
 # ---------------------------------------------------------------------------
 
-## Starts `backing_<song_id>.ogg` and `lead_<song_id>.ogg` at the same instant.
+## Starts the song for `song_id`.
+##
+## Overdrive 3D songs are a single complete master (`audioPath` /
+## `backingPath`, `fullSong = true`). The legacy two-loop pair still works if
+## `leadPath` points at an existing stream, which keeps old beatmaps playable.
 func start_song(song_id: String) -> bool:
 	_ensure_ready()
 	_stop_track()
@@ -124,42 +145,150 @@ func start_song(song_id: String) -> bool:
 	if song.is_empty():
 		push_error("AudioDirector.start_song: unknown song '%s'." % song_id)
 		return false
-	var backing_stream := _load_loop_stream(SONG_BACKING_FORMAT % song_id)
-	var lead_stream := _load_loop_stream(SONG_LEAD_FORMAT % song_id)
-	if backing_stream == null or lead_stream == null:
+	# songs.json may point at any external .ogg (drop-in replacement) without
+	# touching code; the conventional path is only the fallback.
+	var backing_path := str(song.get(
+		"audioPath",
+		song.get("backingPath", SONG_BACKING_FORMAT % song_id)
+	))
+	var lead_path := str(song.get("leadPath", ""))
+	var wants_full_song := bool(song.get("fullSong", false))
+	if lead_path == backing_path:
+		lead_path = ""
+	var has_lead := (
+		not wants_full_song
+		and not lead_path.is_empty()
+		and ResourceLoader.exists(lead_path)
+	)
+	var backing_stream := _load_stream(backing_path, not wants_full_song)
+	var lead_stream: AudioStream = null
+	if has_lead:
+		lead_stream = _load_stream(lead_path, true)
+		if lead_stream == null:
+			has_lead = false
+	if backing_stream == null:
 		push_error("AudioDirector.start_song: missing audio for %s." % song_id)
 		return false
 
 	_song_id = song_id
-	_track_genre = str(song.get("genre", "rock"))
-	_track_instrument = "lead"
-	_loop_duration = maxf(1.0, float(song.get("loopDuration", _loop_duration_for_bpm(
-		int(song.get("bpm", 96))
-	))))
+	_track_genre = str(song.get("genreTag", song.get("genre", "rock")))
+	_track_instrument = "lead" if has_lead else "master"
+	_single_track = not has_lead
+	_song_duration = backing_stream.get_length()
+	_loop_duration = maxf(1.0, float(song.get(
+		"loopDuration",
+		float(song.get("duration", _song_duration))
+	)))
 	_instrument_active = true
 	_overdrive_active = false
 
 	_backing_player.stream = backing_stream
-	_backing_player.volume_db = BACKING_VOLUME_DB
+	_backing_player.volume_db = _active_backing_db()
 	_backing_player.play(0.0)
 
 	_instrument_volume_db = _active_instrument_db()
-	_instrument_player.stream = lead_stream
-	_instrument_player.volume_db = _instrument_volume_db
-	_instrument_player.play(0.0)
+	if has_lead:
+		_instrument_player.stream = lead_stream
+		_instrument_player.volume_db = _instrument_volume_db
+		_instrument_player.play(0.0)
+	else:
+		_instrument_player.stream = null
 
 	_track_start_usec = Time.get_ticks_usec()
 	_track_running = true
+	_ensure_spectrum()
 	return true
 
 
-## Enables/disables the Overdrive lead boost without touching the clock.
+## Enables/disables the Overdrive presence boost without touching the clock.
+## On a single-master song the whole mix gets +2.5 dB; on the legacy loop pair
+## only the lead player is boosted.
 func set_overdrive(enabled: bool) -> void:
 	_overdrive_active = enabled
+	if _single_track and _valid_player(_backing_player):
+		_backing_player.volume_db = _active_backing_db()
 	if not _valid_player(_instrument_player):
 		return
 	_instrument_volume_db = _active_instrument_db()
 	_instrument_player.volume_db = _instrument_volume_db
+
+
+## True when the current song is one complete 65 s master.
+func is_single_track() -> bool:
+	return _single_track
+
+
+## Audible length of the current song in seconds.
+func get_song_duration() -> float:
+	if _song_duration > 0.0:
+		return _song_duration
+	return _loop_duration
+
+
+# ---------------------------------------------------------------------------
+# Live spectrum (Stage3D subwoofers, lasers and VU meter)
+# ---------------------------------------------------------------------------
+
+## Four normalised 0..1 magnitudes: bass, low-mid, mid-high, highs.
+## Returns zeros when audio is not running or the analyser is unavailable
+## (for example in a headless test run).
+func get_spectrum_bands() -> Array:
+	if _spectrum_instance == null:
+		_ensure_spectrum()
+	var result: Array = [0.0, 0.0, 0.0, 0.0]
+	if _spectrum_instance == null or not is_instance_valid(_spectrum_instance) 			or not _track_running:
+		return result
+	for index in range(SPECTRUM_BANDS.size()):
+		var band: Vector2 = SPECTRUM_BANDS[index]
+		var magnitude: Vector2 = _spectrum_instance.get_magnitude_for_frequency_range(
+			band.x,
+			band.y,
+			AudioEffectSpectrumAnalyzerInstance.MAGNITUDE_AVERAGE
+		)
+		var linear := maxf(float(magnitude.x), float(magnitude.y))
+		var db := linear_to_db(maxf(linear, 0.00001))
+		result[index] = clampf((db + 58.0) / 58.0, 0.0, 1.0)
+	return result
+
+
+## Convenience scalar used by the HUD VU meter.
+func get_spectrum_energy() -> float:
+	var bands := get_spectrum_bands()
+	var total := 0.0
+	for value: Variant in bands:
+		total += float(value)
+	return clampf(total / maxf(1.0, float(bands.size())), 0.0, 1.0)
+
+
+func has_spectrum_analyser() -> bool:
+	return _spectrum_instance != null
+
+
+func _ensure_spectrum() -> void:
+	if _spectrum_instance != null or _spectrum_attempted:
+		return
+	_spectrum_attempted = true
+	var master := AudioServer.get_bus_index(&"Master")
+	if master < 0:
+		return
+	var effect_index := -1
+	for index in range(AudioServer.get_bus_effect_count(master)):
+		var effect := AudioServer.get_bus_effect(master, index)
+		if effect is AudioEffectSpectrumAnalyzer:
+			effect_index = index
+			break
+	if effect_index < 0:
+		var analyser := AudioEffectSpectrumAnalyzer.new()
+		analyser.buffer_length = 0.08
+		analyser.fft_size = AudioEffectSpectrumAnalyzer.FFT_SIZE_1024
+		AudioServer.add_bus_effect(master, analyser)
+		effect_index = AudioServer.get_bus_effect_count(master) - 1
+	_spectrum_effect_index = effect_index
+	var instance: Variant = AudioServer.get_bus_effect_instance(master, effect_index)
+	if instance is AudioEffectSpectrumAnalyzerInstance and is_instance_valid(instance):
+		_spectrum_instance = instance
+	else:
+		_spectrum_instance = null
 
 
 func is_overdrive_active() -> bool:
@@ -218,6 +347,8 @@ func start_track(genre: String, instrument_category: String) -> bool:
 ## `active = true` restores 0.0 dB; `false` fades down to -40.0 dB.
 func set_instrument_active(active: bool) -> void:
 	_instrument_active = active
+	if _single_track:
+		return  # The real master has no separate lead stem to duck.
 	if not _valid_player(_instrument_player):
 		return
 	if not _instrument_player.playing and _track_running:
@@ -225,12 +356,15 @@ func set_instrument_active(active: bool) -> void:
 	_instrument_player.volume_db = _active_instrument_db() if active else INSTRUMENT_MUTED_DB
 
 
-## Position inside the current loop, in seconds (0.0 .. get_loop_duration()).
+## Position in the current song, in seconds. Full-song masters never wrap;
+## legacy loop pairs still report 0..loopDuration.
 func get_song_time() -> float:
 	if not _track_running or _loop_duration <= 0.0:
 		return 0.0
 	var elapsed := float(Time.get_ticks_usec() - _track_start_usec) / 1_000_000.0
 	var audible := maxf(0.0, elapsed - AudioServer.get_output_latency())
+	if _single_track:
+		return minf(audible, maxf(_song_duration, _loop_duration))
 	return fposmod(audible, _loop_duration)
 
 
@@ -613,6 +747,7 @@ func _stop_track() -> void:
 	if _valid_player(_backing_player):
 		_backing_player.stop()
 		_backing_player.stream = null
+		_backing_player.volume_db = BACKING_VOLUME_DB
 	if _valid_player(_instrument_player):
 		_instrument_player.stop()
 		_instrument_player.stream = null
@@ -620,6 +755,8 @@ func _stop_track() -> void:
 	_track_start_usec = 0
 	_song_id = ""
 	_overdrive_active = false
+	_single_track = false
+	_song_duration = 0.0
 
 
 func _active_instrument_db() -> float:
@@ -628,8 +765,15 @@ func _active_instrument_db() -> float:
 	)
 
 
+func _active_backing_db() -> float:
+	var boost := (
+		OVERDRIVE_BOOST_DB if _overdrive_active and _single_track else 0.0
+	)
+	return BACKING_VOLUME_DB + boost
+
+
 func _update_instrument_volume(delta: float) -> void:
-	if not _valid_player(_instrument_player):
+	if _single_track or not _valid_player(_instrument_player):
 		return
 	var target := _active_instrument_db() if _instrument_active else INSTRUMENT_MUTED_DB
 	if is_equal_approx(_instrument_volume_db, target):
@@ -713,13 +857,18 @@ func _create_player() -> AudioStreamPlayer:
 
 
 func _load_loop_stream(path: String) -> AudioStream:
+	return _load_stream(path, true)
+
+
+## Loads an OGG and forces the loop flag. Full-song masters must be loaded with
+## `loop = false`, otherwise a 65 s chart would keep sounding past 100%.
+func _load_stream(path: String, loop: bool = true) -> AudioStream:
 	if path.is_empty() or not ResourceLoader.exists(path):
 		push_error("AudioDirector: missing audio stream '%s'." % path)
 		return null
 	var stream: AudioStream = load(path)
 	if stream is AudioStreamOggVorbis:
-		# Defence in depth: the .import file already sets loop=true.
-		(stream as AudioStreamOggVorbis).loop = true
+		(stream as AudioStreamOggVorbis).loop = loop
 	return stream
 
 

@@ -13,6 +13,13 @@ extends SceneTree
 
 const ReplayCodecScript = preload("res://scripts/core/ReplayCodec.gd")
 const GameStateScript = preload("res://scripts/autoload/GameState.gd")
+const Stage3DScene = preload("res://scenes/Stage3D.tscn")
+const SONGS_PATH := "res://data/songs.json"
+const REAL_SONG_IDS := [
+	"smoke_on_the_water", "back_in_black", "sweet_child",
+	"hotel_california", "master_of_puppets", "through_the_fire",
+]
+const DIFFICULTIES := ["easy", "normal", "hard", "expert"]
 
 const SAVE_PATH := "user://save.json"
 const STARTER_PIECE_ID := "squier_tele_butterscotch"
@@ -35,6 +42,8 @@ func _run() -> void:
 	await process_frame
 
 	_test_replay_codec()
+	_test_real_song_content()
+	await _test_stage3d_scene()
 	var bridge: Variant = _test_web_bridge_autoload()
 	var game_state := _ensure_game_state()
 	game_state.reset_progress(false)
@@ -110,6 +119,79 @@ func _test_replay_codec() -> void:
 	_eq(int(sanitized.get("score", -1)), 123, "numeric string score coerced")
 	_eq(int(sanitized.get("stars", -1)), 3, "stars clamped to 3")
 	_eq(int(sanitized.get("maxCombo", -1)), 0, "negative maxCombo clamped to 0")
+
+
+# ---------------------------------------------------------------------------
+# Real-song content + Stage3D
+# ---------------------------------------------------------------------------
+
+func _test_real_song_content() -> void:
+	print("\n[content] six real songs and 24 onset beatmaps")
+	_check(FileAccess.file_exists(SONGS_PATH), "songs.json exists")
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(SONGS_PATH))
+	_check(parsed is Array, "songs.json is an array")
+	if not parsed is Array:
+		return
+	var songs: Array = parsed
+	_eq(songs.size(), 6, "six real song entries")
+	for item: Variant in songs:
+		if not item is Dictionary:
+			_fail("song entry is not an object")
+			continue
+		var song: Dictionary = item
+		var song_id := str(song.get("songId", ""))
+		_check(REAL_SONG_IDS.has(song_id), "%s is a real song id" % song_id)
+		_check(not str(song.get("artist", "")).is_empty(),
+			"%s has a real artist" % song_id)
+		_approx(float(song.get("duration", 0.0)), 65.0, 0.001,
+			"%s lasts 65 s" % song_id)
+		var audio_path := str(song.get("audioPath", ""))
+		_check(FileAccess.file_exists(audio_path), "%s OGG exists" % song_id)
+		for difficulty: String in DIFFICULTIES:
+			var beatmap := "res://data/beatmaps/%s_%s.json" % [song_id, difficulty]
+			_check(FileAccess.file_exists(beatmap),
+				"%s %s beatmap exists" % [song_id, difficulty])
+
+
+func _test_stage3d_scene() -> void:
+	print("\n[Stage3D] scene mounted with HDR glow and GPU particles")
+	_check(ResourceLoader.exists("res://scenes/Stage3D.tscn"),
+		"scenes/Stage3D.tscn exists")
+	_check(ResourceLoader.exists("res://scripts/3d/Stage3DController.gd"),
+		"scripts/3d/Stage3DController.gd exists")
+	var stage: Node3D = Stage3DScene.instantiate() as Node3D
+	_check(stage != null, "Stage3D scene instantiates")
+	if stage == null:
+		return
+	var piece: Dictionary = {}
+	var parsed_pieces: Variant = JSON.parse_string(
+		FileAccess.get_file_as_string("res://data/pieces.json")
+	)
+	if parsed_pieces is Array and not (parsed_pieces as Array).is_empty():
+		piece = (parsed_pieces as Array)[0] as Dictionary
+	var song: Dictionary = {}
+	var parsed_songs: Variant = JSON.parse_string(
+		FileAccess.get_file_as_string(SONGS_PATH)
+	)
+	if parsed_songs is Array and not (parsed_songs as Array).is_empty():
+		song = (parsed_songs as Array)[0] as Dictionary
+	stage.configure(piece, song, "normal")
+	root.add_child(stage)
+	await process_frame
+	_check(stage.is_built(), "stage builds its geometry")
+	_check(stage.has_camera(), "stage exposes a Camera3D")
+	_eq(stage.get_receptor_count(), 4, "four receptors")
+	_check(stage.get_gpu_particle_count() >= 5, "GPUParticles3D are mounted")
+	_check(stage.get_showcase_node() != null, "3D guitar showcase is mounted")
+	var environment: Environment = stage.get_environment()
+	_check(environment != null, "WorldEnvironment exists")
+	if environment != null:
+		_check(environment.glow_enabled, "HDR glow is enabled")
+		_check(environment.fog_enabled, "neon fog is enabled")
+	stage.set_menu_mode(true)
+	_check(stage.is_menu_mode(), "menu mode is available for the Hangar")
+	stage.queue_free()
+	await process_frame
 
 
 # ---------------------------------------------------------------------------
@@ -345,6 +427,14 @@ func _restore_existing_save() -> void:
 func _eq(actual: Variant, expected: Variant, label: String) -> void:
 	_check(actual == expected,
 		"%s (expected %s, got %s)" % [label, str(expected), str(actual)])
+
+
+func _approx(actual: float, expected: float, tolerance: float,
+		label: String) -> void:
+	_check(absf(actual - expected) <= tolerance,
+		"%s (expected %.6f +/- %.6f, got %.6f)" % [
+			label, expected, tolerance, actual,
+		])
 
 
 func _check(condition: bool, label: String) -> void:
