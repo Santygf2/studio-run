@@ -21,12 +21,19 @@ GameState="*res://scripts/autoload/GameState.gd"
 AudioDirector="*res://scripts/autoload/AudioDirector.gd"
 WebBridge="*res://scripts/autoload/WebBridge.gd"
 
+[audio]
+
+; PLAYBACK_TYPE_DEFAULT resolves to Stream (0 = stream, 1 = sample). Stream
+; playback keeps the whole 65 s OGG master audible on Web/WebAudio exports.
+general/default_playback_type=0
+
 [display]
 
 window/size/viewport_width=1280
 window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 window/stretch/aspect="keep"
+window/vsync/vsync_mode=1
 
 [importer_defaults]
 
@@ -66,3 +73,4 @@ overdrive={
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+anti_aliasing/quality/msaa_3d=0

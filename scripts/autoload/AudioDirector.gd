@@ -7,12 +7,20 @@ extends Node
 ## ``lead_<songId>.ogg`` (distorted solo guitar). Both start at position 0 on
 ## the same clock so they stay sample-accurate through the whole run.
 ##
-## Web single-threaded exports use Sample mode (`PLAYBACK_TYPE_SAMPLE`);
-## Linux/Windows/macOS use Stream mode (`PLAYBACK_TYPE_STREAM`) because their
-## audio drivers do not play sample-mode OGG streams reliably.
+## Web exports (WebGL 2, single-threaded) do not decode OGG Vorbis through
+## Godot at all: the same six master files are served as static assets at
+## ``/studio-run/audio/songs/<songId>.ogg`` and played by a native
+## ``HTMLAudioElement`` driven through ``JavaScriptBridge``. The browser
+## decodes on its own threads, ``currentTime`` gives millisecond-accurate
+## sync, and the Master-bus ``AudioEffectSpectrumAnalyzer`` is skipped so the
+## FFT never touches the main thread. The four speaker bands are synthesised
+## from the song clock and BPM instead (see `get_spectrum_bands`).
 ##
-## Overdrive / Star Power calls `set_overdrive(true)` for a subtle +2.5 dB
-## presence boost on the lead only; it never restarts or desynchronises it.
+## Desktop keeps the authored path 100% intact: ``AudioStreamPlayer`` with
+## ``PLAYBACK_TYPE_STREAM`` plus the real ``AudioEffectSpectrumAnalyzer``.
+##
+## Overdrive / Star Power calls `set_overdrive(true)` for a subtle presence
+## boost; it never restarts or desynchronises playback.
 
 signal layers_synced(summary: Dictionary)
 
@@ -36,6 +44,124 @@ const SFX_VOLUME_DB := -6.0
 const SONG_BACKING_FORMAT := "res://assets/audio/songs/backing_%s.ogg"
 const SONG_LEAD_FORMAT := "res://assets/audio/songs/lead_%s.ogg"
 const OVERDRIVE_BOOST_DB := 2.5
+
+## ---- Web single-threaded audio (HTMLAudioElement) -------------------------
+## The six masters are also published as plain static files next to the Web
+## export, so the browser can stream/decode them without Godot's audio thread.
+## Godot's OGG streaming and the SpectrumAnalyzer FFT stay disabled in Web.
+const WEB_SONGS_BASE_URL := "/studio-run/audio/songs/"
+## Element volume: Overdrive lifts the master from 0.90 to 1.00 (≈ +0.9 dB
+## of presence) without ever clipping or restarting the element.
+const WEB_SONG_VOLUME := 0.9
+const WEB_OVERDRIVE_VOLUME := 1.0
+
+## Installs `window.__studioRunAudioApi` once. All calls return plain
+## primitives so `JavaScriptBridge.eval` stays cheap. `state()` returns
+## "currentTime|ended|playing", everything else is fire-and-forget.
+const WEB_AUDIO_API_SCRIPT := """(function () {
+  if (window.__studioRunAudioApi) { return; }
+  var BASE = '/studio-run/audio/songs/';
+  function buildUrl(stem) {
+    var s = String(stem || '');
+    if (s.indexOf('://') !== -1 || s.charAt(0) === '/') { return s; }
+    return BASE + s + '.ogg';
+  }
+  function ensureAudio() {
+    var audio = window.__studioRunAudio;
+    if (!audio) {
+      audio = new Audio();
+      audio.preload = 'auto';
+      audio.volume = 1.0;
+      audio.addEventListener('ended', function () {
+        window.__studioRunAudioEnded = true;
+      });
+      window.__studioRunAudio = audio;
+    }
+    return audio;
+  }
+  function tryPlay() {
+    var audio = ensureAudio();
+    try {
+      var promise = audio.play();
+      if (promise && typeof promise.catch === 'function') {
+        promise.catch(function () {});
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  var unlockInstalled = false;
+  function installUnlock() {
+    if (unlockInstalled) { return; }
+    unlockInstalled = true;
+    var events = ['pointerdown', 'keydown', 'touchstart', 'mousedown'];
+    var handler = function () {
+      var audio = window.__studioRunAudio;
+      if (audio && audio.paused && !audio.ended && audio.getAttribute('src')) {
+        try {
+          var promise = audio.play();
+          if (promise && typeof promise.catch === 'function') {
+            promise.catch(function () {});
+          }
+        } catch (e) {}
+      }
+    };
+    for (var i = 0; i < events.length; i++) {
+      window.addEventListener(events[i], handler, { passive: true });
+    }
+  }
+  window.__studioRunAudioApi = {
+    start: function (stem) {
+      var audio = ensureAudio();
+      window.__studioRunAudioEnded = false;
+      try { audio.pause(); } catch (e) {}
+      audio.src = buildUrl(stem);
+      audio.preload = 'auto';
+      audio.volume = 1.0;
+      try { audio.currentTime = 0; } catch (e) {}
+      try { audio.load(); } catch (e) {}
+      tryPlay();
+      installUnlock();
+      return true;
+    },
+    pause: function () {
+      var audio = window.__studioRunAudio;
+      if (audio) { try { audio.pause(); } catch (e) {} }
+    },
+    resume: function () {
+      var audio = window.__studioRunAudio;
+      if (audio && audio.paused && !audio.ended) { tryPlay(); }
+    },
+    stop: function () {
+      var audio = window.__studioRunAudio;
+      window.__studioRunAudioEnded = false;
+      if (audio) {
+        try { audio.pause(); audio.currentTime = 0; } catch (e) {}
+      }
+    },
+    setVolume: function (value) {
+      var audio = window.__studioRunAudio;
+      if (audio) {
+        var v = Number(value);
+        if (!isFinite(v)) { v = 1.0; }
+        audio.volume = Math.max(0, Math.min(1, v));
+      }
+    },
+    state: function () {
+      var audio = window.__studioRunAudio;
+      if (!audio) { return '0|0|0'; }
+      var t = Number(audio.currentTime || 0);
+      var ended = (audio.ended || window.__studioRunAudioEnded) ? 1 : 0;
+      var playing = (!audio.paused && !audio.ended && audio.readyState >= 2) ? 1 : 0;
+      return String(t) + '|' + String(ended) + '|' + String(playing);
+    },
+    currentTime: function () {
+      var audio = window.__studioRunAudio;
+      return audio ? Number(audio.currentTime || 0) : 0;
+    }
+  };
+})();"""
 
 ## Legacy Fase 3B paths (kept for the old layer-mixer API).
 const BACKING_PATH_FORMAT := "res://assets/audio/backing/backing_%s.ogg"
@@ -93,6 +219,16 @@ var _overdrive_active := false
 ## of loops. `_single_track` changes the clock and the overdrive gain path.
 var _single_track := false
 var _song_duration := 0.0
+var _song_bpm := 96.0
+
+## Web-native playback state. `_web_position` is refreshed once per frame from
+## `HTMLAudioElement.currentTime`; the rest of the game reads it for free.
+var _web_api_ready := false
+var _web_position := 0.0
+var _web_playing := false
+var _web_ended := false
+var _paused := false
+var _pause_started_usec := 0
 
 var _running := false
 var _clock_start_usec := 0
@@ -118,6 +254,7 @@ const SPECTRUM_BANDS := [
 
 func _ready() -> void:
 	_ensure_ready()
+	_ensure_web_audio_api()
 	_ensure_spectrum()
 	set_process(true)
 
@@ -125,6 +262,8 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if _running:
 		_master_pos = _clock_position()
+	if _track_running and OS.has_feature("web"):
+		_update_web_audio_state()
 	_update_instrument_volume(delta)
 
 
@@ -139,6 +278,7 @@ func _process(delta: float) -> void:
 ## `leadPath` points at an existing stream, which keeps old beatmaps playable.
 func start_song(song_id: String) -> bool:
 	_ensure_ready()
+	_ensure_master_bus_audible()
 	_stop_track()
 
 	var song: Dictionary = _songs_by_id.get(song_id, {})
@@ -160,6 +300,15 @@ func start_song(song_id: String) -> bool:
 		and not lead_path.is_empty()
 		and ResourceLoader.exists(lead_path)
 	)
+	_song_bpm = maxf(1.0, float(song.get("bpm", DEFAULT_GENRE_BPM.get(
+		str(song.get("genreTag", song.get("genre", "rock"))),
+		DEFAULT_GENRE_BPM["rock"]
+	))))
+	# Web single-threaded: the browser owns decoding and playback. No
+	# AudioStreamPlayer, no OGG parsing, no FFT on the main thread.
+	if OS.has_feature("web"):
+		return _start_web_song(song_id, song)
+
 	var backing_stream := _load_stream(backing_path, not wants_full_song)
 	var lead_stream: AudioStream = null
 	if has_lead:
@@ -200,17 +349,147 @@ func start_song(song_id: String) -> bool:
 	return true
 
 
+## Web branch of `start_song`: hands the master to a native HTMLAudioElement.
+## The Godot players stay silent (and unloaded) so no OGG decode or buffer
+## mixing ever runs on the main thread.
+func _start_web_song(song_id: String, song: Dictionary) -> bool:
+	_ensure_web_audio_api()
+	_song_id = song_id
+	_track_genre = str(song.get("genreTag", song.get("genre", "rock")))
+	_track_instrument = "master"
+	_single_track = true
+	_song_duration = maxf(1.0, float(song.get(
+		"duration",
+		float(song.get("loopDuration", 65.0))
+	)))
+	_loop_duration = maxf(1.0, float(song.get(
+		"loopDuration",
+		float(song.get("duration", _song_duration))
+	)))
+	_instrument_active = true
+	_overdrive_active = false
+	_instrument_volume_db = INSTRUMENT_ACTIVE_DB
+	_web_position = 0.0
+	_web_playing = false
+	_web_ended = false
+	_paused = false
+	_track_start_usec = Time.get_ticks_usec()
+	_track_running = true
+
+	# Keep the desktop API (and tests) consistent, but never feed them a
+	# stream: the element below is the only audible source in Web.
+	if _valid_player(_backing_player):
+		_backing_player.stop()
+		_backing_player.stream = null
+		_backing_player.volume_db = _active_backing_db()
+	if _valid_player(_instrument_player):
+		_instrument_player.stop()
+		_instrument_player.stream = null
+
+	_web_call("start", [
+		WEB_SONGS_BASE_URL + _web_song_stem(song_id, song) + ".ogg",
+	])
+	_web_apply_volume()
+	return true
+
+
+## Publishes a standalone master under the element's static URL. songs.json
+## keeps `res://` paths for Desktop; only the file name is reused in Web.
+func _web_song_stem(song_id: String, song: Dictionary) -> String:
+	var path := str(song.get("audioPath", song.get("backingPath", "")))
+	var file := path.get_file()
+	if file.to_lower().ends_with(".ogg"):
+		return file.get_basename()
+	return song_id
+
+
 ## Enables/disables the Overdrive presence boost without touching the clock.
 ## On a single-master song the whole mix gets +2.5 dB; on the legacy loop pair
-## only the lead player is boosted.
+## only the lead player is boosted. In Web the element volume goes 0.90 -> 1.00.
 func set_overdrive(enabled: bool) -> void:
 	_overdrive_active = enabled
+	if OS.has_feature("web"):
+		_web_apply_volume()
+		return
 	if _single_track and _valid_player(_backing_player):
 		_backing_player.volume_db = _active_backing_db()
 	if not _valid_player(_instrument_player):
 		return
 	_instrument_volume_db = _active_instrument_db()
 	_instrument_player.volume_db = _instrument_volume_db
+
+
+# ---------------------------------------------------------------------------
+# Playback transport — shared by Desktop and Web
+# ---------------------------------------------------------------------------
+
+## Pauses the current song on the browser element (Web) or the stream players
+## (Desktop). Does nothing when no song is running.
+func pause_song() -> void:
+	if not _track_running or _paused:
+		return
+	_paused = true
+	_pause_started_usec = Time.get_ticks_usec()
+	if OS.has_feature("web"):
+		_web_call("pause")
+		return
+	for player: Variant in [_backing_player, _instrument_player]:
+		if _valid_player(player):
+			(player as AudioStreamPlayer).stream_paused = true
+
+
+## Resumes a paused song without losing the sync position.
+func resume_song() -> void:
+	if not _track_running or not _paused:
+		return
+	_paused = false
+	if OS.has_feature("web"):
+		_web_call("resume")
+		return
+	for player: Variant in [_backing_player, _instrument_player]:
+		if _valid_player(player):
+			(player as AudioStreamPlayer).stream_paused = false
+	# Desktop playback is clock-driven: shift the origin by the pause length
+	# so the chart resumes on the same beat as the audio.
+	_track_start_usec += Time.get_ticks_usec() - _pause_started_usec
+
+
+## Stops the current song and releases the clock.
+func stop_song() -> void:
+	_stop_track()
+
+
+## Position of the audible playback head, in seconds.
+## Web reads `HTMLAudioElement.currentTime`; Desktop reads the stream player.
+func get_playback_position_sec() -> float:
+	if not _track_running:
+		return 0.0
+	if OS.has_feature("web"):
+		return minf(_web_position, maxf(_song_duration, _loop_duration))
+	if _valid_player(_backing_player) and _backing_player.playing \
+			and _backing_player.stream != null:
+		var position := _backing_player.get_playback_position()
+		if _single_track:
+			return minf(position, maxf(_song_duration, _loop_duration))
+		return fposmod(position, _loop_duration)
+	return get_song_time()
+
+
+## True once the master reached its end (`ended` event on Web, exhausted
+## stream on Desktop).
+func is_song_finished() -> bool:
+	if not _track_running:
+		return false
+	if OS.has_feature("web"):
+		return _web_ended
+	if _valid_player(_backing_player):
+		return not _backing_player.playing \
+			and get_song_time() >= _song_duration - 0.1
+	return false
+
+
+func is_song_paused() -> bool:
+	return _paused
 
 
 ## True when the current song is one complete 65 s master.
@@ -230,9 +509,14 @@ func get_song_duration() -> float:
 # ---------------------------------------------------------------------------
 
 ## Four normalised 0..1 magnitudes: bass, low-mid, mid-high, highs.
-## Returns zeros when audio is not running or the analyser is unavailable
-## (for example in a headless test run).
+##
+## Web: synthesised from the song clock and BPM (zero FFT cost) so the 24
+## speakers and 48 spectrum bars keep pulsing with the beat.
+## Desktop: real magnitudes from the Master-bus SpectrumAnalyzer.
+## Returns zeros when no song is running.
 func get_spectrum_bands() -> Array:
+	if OS.has_feature("web"):
+		return _web_spectrum_bands()
 	if _spectrum_instance == null:
 		_ensure_spectrum()
 	var result: Array = [0.0, 0.0, 0.0, 0.0]
@@ -265,6 +549,12 @@ func has_spectrum_analyser() -> bool:
 
 
 func _ensure_spectrum() -> void:
+	# WebGL 2 runs single-threaded here; a 1024-point FFT on the main thread
+	# would cause micro-stutter. The synthesised pulse replaces it.
+	if OS.has_feature("web"):
+		_spectrum_attempted = true
+		_spectrum_instance = null
+		return
 	if _spectrum_instance != null or _spectrum_attempted:
 		return
 	_spectrum_attempted = true
@@ -291,6 +581,31 @@ func _ensure_spectrum() -> void:
 		_spectrum_instance = null
 
 
+## Web-only spectrum: deterministic, allocation-free and FFT-free. A decaying
+## beat envelope from the song clock feeds the four bands with the emphasis
+## a real rock mix has (bass on the kick, highs on eighth-note transients).
+func _web_spectrum_bands() -> Array:
+	var result: Array = [0.0, 0.0, 0.0, 0.0]
+	if not _track_running:
+		return result
+	var bpm := maxf(1.0, _song_bpm)
+	var beat := 60.0 / bpm
+	var position := maxf(0.0, get_song_time())
+	var beat_phase := fposmod(position, beat) / beat
+	var bar_phase := fposmod(position, beat * 4.0) / (beat * 4.0)
+	var eighth_phase := fposmod(position, beat * 0.5) / (beat * 0.5)
+	var kick := pow(1.0 - beat_phase, 3.2)
+	var backbeat := pow(1.0 - bar_phase, 2.4)
+	var tick := pow(1.0 - eighth_phase, 5.0)
+	var sway := 0.5 + 0.5 * sin(position * (bpm / 60.0) * PI * 0.5)
+	var drive := 1.18 if _overdrive_active else 1.0
+	result[0] = clampf((0.16 + 0.60 * kick + 0.20 * backbeat) * drive, 0.0, 1.0)
+	result[1] = clampf((0.14 + 0.38 * kick + 0.26 * tick + 0.12 * sway) * drive, 0.0, 1.0)
+	result[2] = clampf((0.12 + 0.30 * tick + 0.20 * sway + 0.12 * backbeat) * drive, 0.0, 1.0)
+	result[3] = clampf((0.10 + 0.24 * tick + 0.16 * sway + 0.10 * kick) * drive, 0.0, 1.0)
+	return result
+
+
 func is_overdrive_active() -> bool:
 	return _overdrive_active
 
@@ -311,6 +626,7 @@ func get_song_id() -> String:
 ## clock (both at position 0.0). Returns false when either stream is missing.
 func start_track(genre: String, instrument_category: String) -> bool:
 	_ensure_ready()
+	_ensure_master_bus_audible()
 	_stop_track()
 
 	var backing_stream := _load_loop_stream(BACKING_PATH_FORMAT % genre)
@@ -325,9 +641,14 @@ func start_track(genre: String, instrument_category: String) -> bool:
 
 	_track_genre = genre
 	_track_instrument = instrument_category
+	_song_bpm = float(_genre_bpm(genre))
 	_loop_duration = _loop_duration_for_bpm(_genre_bpm(genre))
 	# Every new song starts with the instrument audible.
 	_instrument_active = true
+	_web_position = 0.0
+	_web_playing = false
+	_web_ended = false
+	_paused = false
 
 	_backing_player.stream = backing_stream
 	_backing_player.volume_db = BACKING_VOLUME_DB
@@ -358,10 +679,36 @@ func set_instrument_active(active: bool) -> void:
 
 ## Position in the current song, in seconds. Full-song masters never wrap;
 ## legacy loop pairs still report 0..loopDuration.
+##
+## Web follows `HTMLAudioElement.currentTime` so the chart and the browser
+## mix stay sample-accurate. Until the element has data (buffering, autoplay
+## still blocked) the internal clock keeps the run moving; once the browser
+## starts, the chart snaps to the real playback head.
 func get_song_time() -> float:
 	if not _track_running or _loop_duration <= 0.0:
 		return 0.0
+	if OS.has_feature("web"):
+		if _web_playing or _paused:
+			return _wrap_song_time(_web_position)
+		if _web_position > 0.0:
+			return _wrap_song_time(_web_position)
+		return _internal_song_time()
+	return _internal_song_time()
+
+
+func _wrap_song_time(seconds: float) -> float:
+	var position := maxf(0.0, seconds)
+	if _single_track:
+		return minf(position, maxf(_song_duration, _loop_duration))
+	return fposmod(position, _loop_duration)
+
+
+## Wall-clock fallback used on Desktop and while the Web element buffers.
+func _internal_song_time() -> float:
 	var elapsed := float(Time.get_ticks_usec() - _track_start_usec) / 1_000_000.0
+	if _paused:
+		# Desktop pause: freeze the chart at the moment pause was pressed.
+		elapsed -= float(Time.get_ticks_usec() - _pause_started_usec) / 1_000_000.0
 	var audible := maxf(0.0, elapsed - AudioServer.get_output_latency())
 	if _single_track:
 		return minf(audible, maxf(_song_duration, _loop_duration))
@@ -408,6 +755,7 @@ func get_instrument_player() -> AudioStreamPlayer:
 ## Starts the 12 s master clock and the ambient noise loop.
 func start_run_audio() -> void:
 	_ensure_ready()
+	_ensure_master_bus_audible()
 	_cancel_preview()
 	_running = true
 	_clock_start_usec = Time.get_ticks_usec()
@@ -728,13 +1076,25 @@ func _valid_player(player: Variant) -> bool:
 	return player != null and is_instance_valid(player) and player is AudioStreamPlayer
 
 
-## Sample mode only on Web (single-threaded export requirement). Desktop
-## drivers need Stream playback, otherwise the OGG tracks stay silent.
+## Browsers can leave the context muted (tab switch, previous run, autoplay
+## policy). Every song starts on an unmuted Master bus at unity gain.
+func _ensure_master_bus_audible() -> void:
+	var master := AudioServer.get_bus_index(&"Master")
+	if master < 0:
+		return
+	AudioServer.set_bus_mute(master, false)
+	AudioServer.set_bus_volume_db(master, 0.0)
+
+
+## Default playback on Web (resolves to Stream through
+## audio/general/default_playback_type, so the whole 65 s WebAudio master is
+## played instead of the short sample buffer). Desktop drivers need Stream
+## playback too, otherwise the OGG tracks stay silent.
 func _create_track_player(player_name: String) -> AudioStreamPlayer:
 	var player := AudioStreamPlayer.new()
 	player.name = player_name
 	if OS.has_feature("web"):
-		player.playback_type = AudioServer.PLAYBACK_TYPE_SAMPLE
+		player.playback_type = AudioServer.PLAYBACK_TYPE_DEFAULT
 	else:
 		player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	player.max_polyphony = 1
@@ -743,7 +1103,60 @@ func _create_track_player(player_name: String) -> AudioStreamPlayer:
 	return player
 
 
+# ---------------------------------------------------------------------------
+# Web native audio internals
+# ---------------------------------------------------------------------------
+
+## Installs the JS façade once per page load. Guarded so Desktop builds never
+## touch `JavaScriptBridge`.
+func _ensure_web_audio_api() -> void:
+	if _web_api_ready or not OS.has_feature("web"):
+		return
+	_web_api_ready = true
+	JavaScriptBridge.eval(WEB_AUDIO_API_SCRIPT, true)
+
+
+## Fire-and-forget call into the JS façade, e.g. `_web_call("pause")`.
+func _web_call(method: String, args: Array = []) -> void:
+	if not OS.has_feature("web"):
+		return
+	_ensure_web_audio_api()
+	var encoded: PackedStringArray = []
+	for value: Variant in args:
+		encoded.append(JSON.stringify(value))
+	JavaScriptBridge.eval(
+		"window.__studioRunAudioApi.%s(%s);" % [method, ", ".join(encoded)],
+		true
+	)
+
+
+## Overdrive presence on the element: 0.90 -> 1.00, no restart, no clock jump.
+func _web_apply_volume() -> void:
+	var volume := WEB_OVERDRIVE_VOLUME if _overdrive_active else WEB_SONG_VOLUME
+	_web_call("setVolume", [snappedf(volume, 0.001)])
+
+
+## Reads "currentTime|ended|playing" once per frame. One tiny JS call per frame
+## keeps every GDScript consumer (chart, stage, HUD) free of bridge overhead.
+func _update_web_audio_state() -> void:
+	var raw: Variant = JavaScriptBridge.eval(
+		"(function(){return window.__studioRunAudioApi"
+		+ " ? window.__studioRunAudioApi.state() : '0|0|0';})()",
+		true
+	)
+	if raw == null:
+		return
+	var parts := str(raw).split("|")
+	if parts.size() < 3:
+		return
+	_web_position = maxf(0.0, str(parts[0]).to_float())
+	_web_ended = str(parts[1]).strip_edges() == "1"
+	_web_playing = str(parts[2]).strip_edges() == "1"
+
+
 func _stop_track() -> void:
+	if OS.has_feature("web"):
+		_web_call("stop")
 	if _valid_player(_backing_player):
 		_backing_player.stop()
 		_backing_player.stream = null
@@ -757,6 +1170,10 @@ func _stop_track() -> void:
 	_overdrive_active = false
 	_single_track = false
 	_song_duration = 0.0
+	_web_position = 0.0
+	_web_playing = false
+	_web_ended = false
+	_paused = false
 
 
 func _active_instrument_db() -> float:
@@ -843,11 +1260,11 @@ func _loop_duration_for_bpm(bpm: int) -> float:
 func _create_player() -> AudioStreamPlayer:
 	var player := AudioStreamPlayer.new()
 	player.name = "StemPlayer"
-	# Web exports are single-threaded and require Sample mode. Desktop drivers
-	# need Stream playback, otherwise the .ogg stems stay silent on Linux,
-	# Windows and macOS.
+	# Web exports use Default playback (Stream via project settings) so long
+	# OGG tracks play in full; desktop drivers also need Stream playback,
+	# otherwise the .ogg stems stay silent on Linux, Windows and macOS.
 	if OS.has_feature("web"):
-		player.playback_type = AudioServer.PLAYBACK_TYPE_SAMPLE
+		player.playback_type = AudioServer.PLAYBACK_TYPE_DEFAULT
 	else:
 		player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	player.max_polyphony = 1

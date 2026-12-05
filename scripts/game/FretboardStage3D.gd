@@ -21,6 +21,17 @@ const NOTE_POOL_SIZE := 56
 const BASE_CAMERA_POSITION := Vector3(0.0, 5.4, 11.2)
 const CAMERA_TARGET := Vector3(0.0, 0.0, -7.0)
 
+## WebGL 2 profile. The stage keeps every mesh, light, shader and colour; only
+## the GPU cost is trimmed so browsers can hold 60 FPS:
+##   * the 3D buffer renders at 80% and is bilinearly upscaled (the 2D HUD is
+##     still drawn at 100% resolution),
+##   * only glow levels 1-2 run, so WebGL 2 skips five extra blur passes,
+##   * emitters spawn 25% fewer particles at the same look and lifetime.
+const WEB_3D_SCALE := 0.80
+const WEB_PARTICLE_SCALE := 0.75
+## Single-threaded Web builds have no headroom for uncapped frame spikes.
+const TARGET_MAX_FPS := 60
+
 var _piece: Dictionary = {}
 var _song: Dictionary = {}
 var _difficulty := "normal"
@@ -81,6 +92,9 @@ func configure(piece: Dictionary, song: Dictionary, difficulty: String = "normal
 
 
 func _ready() -> void:
+	# Cap the frame rate before the first frame: a stable 60 Hz is far
+	# smoother in Web single-threaded than an uncapped vsync-only loop.
+	Engine.max_fps = TARGET_MAX_FPS
 	_build_lane_materials()
 	_build_environment()
 	_build_camera()
@@ -92,7 +106,34 @@ func _ready() -> void:
 	_build_gpu_embers()
 	_build_receptors()
 	_build_note_pool()
+	_apply_web_gpu_profile()
 	_built = true
+
+
+## Applies the browser-only GPU budget after the full stage is built. On
+## desktop every setting stays exactly as authored.
+func _apply_web_gpu_profile() -> void:
+	if not OS.has_feature("web"):
+		return
+	var viewport := get_viewport()
+	if viewport != null:
+		viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+		viewport.scaling_3d_scale = WEB_3D_SCALE
+	if _environment != null:
+		# Keep HDR glow and every colour, but run only the two sharpest levels;
+		# levels 3-7 would add five expensive blur passes in WebGL 2.
+		for level_index in range(7):
+			_environment.set_glow_level(
+				level_index, 1.0 if level_index < 2 else 0.0
+			)
+
+
+## 25% fewer simultaneous particles on Web, same emission shape, lifetime and
+## colours. Emitters keep at least one particle so the FX never disappear.
+func _particle_amount(base_amount: int) -> int:
+	if not OS.has_feature("web"):
+		return base_amount
+	return maxi(1, int(round(float(base_amount) * WEB_PARTICLE_SCALE)))
 
 
 # ---------------------------------------------------------------------------
@@ -804,7 +845,7 @@ func _build_gpu_embers() -> void:
 		return
 	_gpu_ember = GPUParticles3D.new()
 	_gpu_ember.name = "StageEmbersGPU"
-	_gpu_ember.amount = 36
+	_gpu_ember.amount = _particle_amount(36)
 	_gpu_ember.lifetime = 6.0
 	_gpu_ember.preprocess = 3.0
 	_gpu_ember.position = Vector3(0.0, 2.8, -8.0)
@@ -832,7 +873,7 @@ func _build_dust() -> void:
 	_dust = CPUParticles3D.new()
 	_dust.name = "StageDust"
 	_dust.position = Vector3(0.0, 2.6, -10.0)
-	_dust.amount = 90
+	_dust.amount = _particle_amount(90)
 	_dust.lifetime = 7.0
 	_dust.preprocess = 4.0
 	_dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
@@ -897,7 +938,7 @@ func _build_receptors() -> void:
 		var burst := CPUParticles3D.new()
 		burst.one_shot = true
 		burst.emitting = false
-		burst.amount = 26
+		burst.amount = _particle_amount(26)
 		burst.lifetime = 0.60
 		burst.explosiveness = 1.0
 		burst.randomness = 0.65
@@ -923,7 +964,7 @@ func _build_receptors() -> void:
 		var flames := CPUParticles3D.new()
 		flames.one_shot = true
 		flames.emitting = false
-		flames.amount = 16
+		flames.amount = _particle_amount(16)
 		flames.lifetime = 0.42
 		flames.explosiveness = 0.85
 		flames.direction = Vector3(0.0, 1.0, 0.0)
@@ -962,7 +1003,7 @@ func _build_receptors() -> void:
 			gpu_burst = GPUParticles3D.new()
 			gpu_burst.one_shot = true
 			gpu_burst.emitting = false
-			gpu_burst.amount = 20
+			gpu_burst.amount = _particle_amount(20)
 			gpu_burst.lifetime = 0.55
 			gpu_burst.explosiveness = 1.0
 			gpu_burst.randomness = 0.6

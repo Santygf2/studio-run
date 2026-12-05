@@ -204,7 +204,7 @@ func _test_audio_contract() -> void:
 	_check(backing != null, "backing player exists")
 	if backing != null:
 		var expected := (
-			AudioServer.PLAYBACK_TYPE_SAMPLE
+			AudioServer.PLAYBACK_TYPE_DEFAULT
 			if OS.has_feature("web")
 			else AudioServer.PLAYBACK_TYPE_STREAM
 		)

@@ -552,7 +552,7 @@ func _test_fretboard_and_postrun(main: Variant, game_state: Variant) -> void:
 			"master starts without boost")
 		var backing: AudioStreamPlayer = audio.get_backing_player() as AudioStreamPlayer
 		var expected_playback := (
-			AudioServer.PLAYBACK_TYPE_SAMPLE
+			AudioServer.PLAYBACK_TYPE_DEFAULT
 			if OS.has_feature("web")
 			else AudioServer.PLAYBACK_TYPE_STREAM
 		)
