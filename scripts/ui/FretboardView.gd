@@ -14,6 +14,8 @@ extends Control
 ## Guitar Flash edition, so the run result contract stays compatible.
 
 signal finished(result: Dictionary)
+signal restart_requested
+signal setlist_requested
 
 const ThemeFactoryScript = preload("res://scripts/ui/ThemeFactory.gd")
 const SeedRngScript = preload("res://scripts/core/SeedRng.gd")
@@ -23,7 +25,8 @@ const FretboardStage3DScript = preload("res://scripts/game/FretboardStage3D.gd")
 const Stage3DScene = preload("res://scenes/Stage3D.tscn")
 
 const PIECES_PATH := "res://data/pieces.json"
-const BEATMAP_FORMAT := "res://data/beatmaps/%s_%s.json"
+const BEATMAP_FORMAT := "res://data/beatmaps/%s_%s_%s.json"
+const LEGACY_BEATMAP_FORMAT := "res://data/beatmaps/%s_%s.json"
 
 const SECTION_NAMES := ["VERSO", "CORO", "SOLO", "ENCORE"]
 const MAX_CYCLES := 5
@@ -36,7 +39,11 @@ const TOUCH_TOP := 566.0
 const LANE_COUNT := 4
 
 const BASE_NOTE_SCORE := 120.0
-const SUSTAIN_RATE := 34.0
+## Sustains are holdable from 0.35 s; while the key stays down the run adds a
+## scoring tick every 100 ms and keeps the tail lit red-hot.
+const SUSTAIN_MIN_SECONDS := 0.35
+const SUSTAIN_TICK_SECONDS := 0.10
+const SUSTAIN_TICK_SCORE := 22.0
 const SUSTAIN_COMPLETE_BONUS := 80
 const CHORD_BONUS := 60
 const CROWD_PERFECT := 1.2
@@ -44,6 +51,10 @@ const CROWD_GOOD := 0.6
 const MISS_DRAIN := 2.5
 const EMPTY_DRAIN := 3.0
 const TAIL_DRAIN := 2.0
+
+## 3 · 2 · 1 · ¡ROCK! gate before the first note reaches the receptors.
+const COUNTDOWN_SECONDS := 2.4
+const ROCK_FLASH_SECONDS := 0.55
 
 const OVERDRIVE_MAX := 100.0
 const OVERDRIVE_HITS_TO_FILL := 15.0
@@ -58,6 +69,8 @@ var _audio: Node = null
 var _piece: Dictionary = {}
 var _song: Dictionary = {}
 var _difficulty := "normal"
+## Duration master: "full" (default, up to 300 s) or "short" (65 s climax).
+var _mode := "full"
 var _pieces_catalog: Array = []
 
 var _beatmap: Dictionary = {}
@@ -71,6 +84,10 @@ var _run_seed := 1
 var _run_time := 0.0
 var _run_started := false
 var _finished := false
+var _paused := false
+var _countdown_active := false
+var _countdown_remaining := 0.0
+var _rock_flash := 0.0
 ## Real gameplay follows the AudioDirector clock; tests switch to a manual
 ## clock so they can advance the run without waiting 65 real seconds.
 var _manual_clock := false
@@ -103,6 +120,13 @@ var _pulse_time := 0.0
 var _visual_rng := RandomNumberGenerator.new()
 var _pad_centers: Array = FALLBACK_PAD_CENTERS.duplicate()
 
+## Held-sustain bookkeeping (+tick every 100 ms while the key stays down).
+var _sustain_timers: Array = [0.0, 0.0, 0.0, 0.0]
+var _sustain_score := 0
+var _sustain_ticks := 0
+var _sustain_notes := 0
+var _early_releases := 0
+
 var _shake_strength := 0.0
 var _shake_time := 0.0
 
@@ -124,6 +148,10 @@ var _instrument_image: TextureRect
 var _instrument_base_position := Vector2(16.0, 86.0)
 var _live_stars: Array = []
 var _banner_tween: Tween
+var _pause_overlay: Control
+var _pause_continue_button: Button
+var _countdown_label: Label
+var _countdown_tween: Tween
 
 
 func configure(
@@ -131,13 +159,15 @@ func configure(
 	audio: Node,
 	piece: Dictionary,
 	song: Dictionary,
-	difficulty: String = "normal"
+	difficulty: String = "normal",
+	mode: String = "full"
 ) -> void:
 	_game_state = game_state
 	_audio = audio
 	_piece = piece.duplicate(true)
 	_song = song.duplicate(true)
 	_difficulty = difficulty
+	_mode = "short" if mode == "short" else "full"
 
 
 func _ready() -> void:
@@ -166,7 +196,10 @@ func start_run() -> bool:
 	if _run_started:
 		return true
 	var song_id := str(_song.get("songId", ""))
-	var path := BEATMAP_FORMAT % [song_id, _difficulty]
+	var path := BEATMAP_FORMAT % [song_id, _mode, _difficulty]
+	if not FileAccess.file_exists(path):
+		# Legacy single-master charts remain playable while they migrate.
+		path = LEGACY_BEATMAP_FORMAT % [song_id, _difficulty]
 	var parsed: Variant = _read_json(path)
 	if not parsed is Dictionary:
 		push_error("FretboardView: missing beatmap %s." % path)
@@ -175,10 +208,12 @@ func start_run() -> bool:
 	_bpm = maxf(1.0, float(_beatmap.get("bpm", 96)))
 	_loop_duration = maxf(1.0, float(_beatmap.get("loopDuration", 20.0)))
 	if bool(_beatmap.get("fullSong", false)) or bool(_song.get("fullSong", false)):
-		# Real-master song: 65 s, one chart, natural stop at 100%.
+		# Real-master song (full or short): one chart, natural stop at 100%.
 		_run_duration = maxf(
 			_loop_duration,
-			float(_beatmap.get("duration", _song.get("duration", _loop_duration)))
+			float(_beatmap.get("duration", _song.get(
+				_mode + "Duration", _song.get("duration", _loop_duration)
+			)))
 		)
 	else:
 		_run_duration = _loop_duration * 2.0
@@ -192,9 +227,16 @@ func start_run() -> bool:
 			_stage.set_bpm(_bpm)
 		if _stage.has_method("set_chart"):
 			_stage.set_chart(_notes)
+		if _stage.has_method("set_menu_mode"):
+			_stage.set_menu_mode(false)
+		if _stage.has_method("set_celebration"):
+			_stage.set_celebration(-1)
 	if _audio != null and _audio.has_method("start_song"):
-		if not bool(_audio.start_song(song_id)):
+		if not bool(_audio.start_song(song_id, _mode)):
 			push_warning("FretboardView: AudioDirector.start_song failed.")
+	# The clock and the music stay frozen behind the 3-2-1-ROCK gate so the
+	# player can place both hands before the first gem reaches the receptors.
+	_begin_countdown()
 	_update_hud()
 	queue_redraw()
 	return true
@@ -202,6 +244,62 @@ func start_run() -> bool:
 
 func is_run_active() -> bool:
 	return _run_started and not _finished
+
+
+## True while the chart accepts hits (not paused and past the countdown).
+func is_playable() -> bool:
+	return is_run_active() and not _paused and not _countdown_active
+
+
+func is_paused() -> bool:
+	return _paused
+
+
+func is_countdown_active() -> bool:
+	return _countdown_active
+
+
+func get_countdown_remaining() -> float:
+	return _countdown_remaining
+
+
+## Current big overlay glyph: "3", "2", "1", "¡ROCK!" or "".
+func get_countdown_text() -> String:
+	if _countdown_active:
+		if _countdown_remaining > 1.8:
+			return "3"
+		if _countdown_remaining > 1.2:
+			return "2"
+		if _countdown_remaining > 0.6:
+			return "1"
+		return "¡ROCK!"
+	if _rock_flash > 0.0:
+		return "¡ROCK!"
+	return ""
+
+
+func is_pause_menu_visible() -> bool:
+	return _pause_overlay != null and _pause_overlay.visible
+
+
+func get_sustain_score() -> int:
+	return _sustain_score
+
+
+func get_sustain_ticks() -> int:
+	return _sustain_ticks
+
+
+func get_sustain_notes() -> int:
+	return _sustain_notes
+
+
+func get_early_release_count() -> int:
+	return _early_releases
+
+
+func get_run_time() -> float:
+	return _run_time
 
 
 func get_score() -> int:
@@ -234,6 +332,11 @@ func get_song_title() -> String:
 
 func get_difficulty() -> String:
 	return _difficulty
+
+
+## Duration master of this run: "full" (up to 300 s) or "short" (65 s).
+func get_mode() -> String:
+	return _mode
 
 
 func get_run_duration() -> float:
@@ -316,7 +419,9 @@ func get_multiplier() -> int:
 
 func get_live_stars() -> int:
 	if _game_state != null and _game_state.has_method("compute_stars"):
-		return int(_game_state.compute_stars(_score, get_song_id(), _difficulty))
+		return int(_game_state.compute_stars(
+			_score, get_song_id(), _difficulty, _mode
+		))
 	var thresholds := _star_thresholds()
 	var stars := 0
 	for index in range(thresholds.size()):
@@ -361,7 +466,7 @@ func activate_overdrive() -> bool:
 # ---------------------------------------------------------------------------
 
 func press_lane(lane: int) -> void:
-	if not is_run_active() or lane < 0 or lane >= LANE_COUNT:
+	if not is_playable() or lane < 0 or lane >= LANE_COUNT:
 		return
 	if bool(_held_lanes[lane]):
 		return
@@ -381,22 +486,33 @@ func release_lane(lane: int) -> void:
 	_held_lanes[lane] = false
 	var note: Variant = _active_sustains[lane]
 	if note == null:
+		if _stage != null and _stage.has_method("set_sustain_lane"):
+			_stage.set_sustain_lane(lane, false)
 		return
 	var end_time := float(note["time"]) + float(note["duration"])
-	if _run_time < end_time - 0.10:
+	if _run_time < end_time - 0.06:
+		# Released early: the tail extinguishes and stops paying ticks, but the
+		# run is not punished with a MISS (Guitar Flash held-note rule).
 		_active_sustains[lane] = null
-		_register_tail_miss(lane)
+		_sustain_timers[lane] = 0.0
+		_early_releases += 1
+		_spawn_floating_text("SUSTAIN OFF", lane, ThemeFactoryScript.MUTED)
 	else:
-		_score += SUSTAIN_COMPLETE_BONUS * get_multiplier()
+		var bonus := SUSTAIN_COMPLETE_BONUS * get_multiplier()
+		_score += bonus
+		_sustain_score += bonus
 		_active_sustains[lane] = null
+		_sustain_timers[lane] = 0.0
 		if _audio != null and _audio.has_method("set_instrument_active"):
 			_audio.set_instrument_active(true)
+	_update_hud()
+	queue_redraw()
 
 
 ## Test/debug helper: hits the nearest unjudged note in `lane` with a forced
 ## judgment, ignoring timing so tests can exercise every score branch.
 func simulate_hit(lane: int, judgment: String = "PERFECT") -> Dictionary:
-	if not is_run_active():
+	if not is_playable():
 		return {"ok": false, "reason": "not_running"}
 	var index := _find_nearest_note(lane, false)
 	if index < 0:
@@ -404,13 +520,13 @@ func simulate_hit(lane: int, judgment: String = "PERFECT") -> Dictionary:
 	var forced := judgment.to_upper()
 	if forced != "PERFECT" and forced != "GOOD":
 		forced = "PERFECT"
-	_held_lanes[lane] = float(_notes[index].get("duration", 0.0)) >= 0.45
+	_held_lanes[lane] = float(_notes[index].get("duration", 0.0)) >= SUSTAIN_MIN_SECONDS
 	return _apply_hit(index, forced)
 
 
 ## Hits two notes that share the same timestamp (a real double chord).
 func simulate_chord(lane_a: int, lane_b: int) -> Dictionary:
-	if not is_run_active():
+	if not is_playable():
 		return {"ok": false, "reason": "not_running"}
 	if lane_a == lane_b:
 		return {"ok": false, "reason": "same_lane"}
@@ -433,7 +549,7 @@ func simulate_chord(lane_a: int, lane_b: int) -> Dictionary:
 
 ## Hits the nearest sustain note and holds it for `seconds`.
 func simulate_sustain(lane: int, seconds: float = 1.1) -> Dictionary:
-	if not is_run_active():
+	if not is_playable():
 		return {"ok": false, "reason": "not_running"}
 	var index := _find_nearest_note(lane, true)
 	if index < 0:
@@ -446,10 +562,34 @@ func simulate_sustain(lane: int, seconds: float = 1.1) -> Dictionary:
 	if _active_sustains[lane] != null:
 		var end_time := float(note["time"]) + float(note["duration"])
 		advance_time_for_test(maxf(0.0, end_time - _run_time) + 0.06)
-		if _active_sustains[lane] != null:
-			_active_sustains[lane] = null
-			_score += SUSTAIN_COMPLETE_BONUS * get_multiplier()
 	release_lane(lane)
+	hit["sustain"] = true
+	hit["duration"] = float(note["duration"])
+	hit["sustainTicks"] = _sustain_ticks
+	return hit
+
+
+## Presses the nearest sustain, holds it `seconds` and releases before the
+## tail ends. Used to verify that releasing extinguishes the FX and stops the
+## +tick score.
+func simulate_early_release(lane: int, seconds: float = 0.35) -> Dictionary:
+	if not is_playable():
+		return {"ok": false, "reason": "not_running"}
+	var index := _find_nearest_note(lane, true)
+	if index < 0:
+		return {"ok": false, "reason": "no_sustain"}
+	var note: Dictionary = _notes[index]
+	_held_lanes[lane] = true
+	var hit := _apply_hit(index, "PERFECT")
+	var ticks_before := _sustain_ticks
+	var score_before := _score
+	advance_time_for_test(maxf(0.05, seconds))
+	release_lane(lane)
+	hit["sustain"] = true
+	hit["earlyRelease"] = true
+	hit["ticksGained"] = _sustain_ticks - ticks_before
+	hit["scoreGained"] = _score - score_before
+	hit["earlyReleases"] = _early_releases
 	hit["sustain"] = true
 	hit["duration"] = float(note["duration"])
 	return hit
@@ -457,7 +597,7 @@ func simulate_sustain(lane: int, seconds: float = 1.1) -> Dictionary:
 
 ## Test/debug helper: forces a miss without looking for a note.
 func simulate_empty_press(lane: int) -> Dictionary:
-	if not is_run_active():
+	if not is_playable():
 		return {"ok": false, "reason": "not_running"}
 	_held_lanes[lane] = true
 	_register_empty_press(lane)
@@ -466,15 +606,23 @@ func simulate_empty_press(lane: int) -> Dictionary:
 
 
 ## Advances the clock without punishing skipped notes. Used by tests to reach
-## the end of a song instantly; real gameplay always uses _process().
+## the end of a song instantly; real gameplay always uses _process(). Any
+## pending countdown time is consumed first so callers cannot skip the gate.
 func advance_time_for_test(seconds: float) -> float:
-	if not is_run_active():
+	if not is_run_active() or _paused:
 		return _run_time
 	_manual_clock = true
+	var remaining := maxf(0.0, seconds)
+	if _countdown_active:
+		var consumed := minf(remaining, _countdown_remaining)
+		advance_countdown_for_test(consumed)
+		remaining -= consumed
+	if remaining <= 0.0:
+		return _run_time
 	var previous := _run_time
-	_run_time += maxf(0.0, seconds)
+	_run_time += remaining
 	_tick_sustains(previous, _run_time)
-	_tick_overdrive(maxf(0.0, seconds))
+	_tick_overdrive(remaining)
 	_mark_notes_passed(_run_time)
 	_update_section()
 	_update_hud()
@@ -484,9 +632,132 @@ func advance_time_for_test(seconds: float) -> float:
 	return _run_time
 
 
-## Discreet Pause / Terminar button path.
+## Drives the 3-2-1-ROCK overlay deterministically in headless tests.
+func advance_countdown_for_test(seconds: float) -> float:
+	if not _countdown_active:
+		_rock_flash = maxf(0.0, _rock_flash - maxf(0.0, seconds))
+		return _countdown_remaining
+	_countdown_remaining = maxf(0.0, _countdown_remaining - maxf(0.0, seconds))
+	_update_countdown_label()
+	if _countdown_remaining <= 0.0:
+		_finish_countdown()
+	return _countdown_remaining
+
+
+## Skips the gate entirely (headless tests and instant replays).
+func skip_countdown_for_test() -> void:
+	if _countdown_active:
+		_countdown_remaining = 0.0
+		_finish_countdown()
+
+
+## P / Escape / pause button: opens the holographic pause menu.
+func pause_game() -> bool:
+	if not is_run_active() or _paused:
+		return false
+	_paused = true
+	_countdown_active = false
+	for lane in range(LANE_COUNT):
+		_held_lanes[lane] = false
+		_active_sustains[lane] = null
+		_sustain_timers[lane] = 0.0
+		if _stage != null and _stage.has_method("set_sustain_lane"):
+			_stage.set_sustain_lane(lane, false)
+	if _audio != null and _audio.has_method("pause_song"):
+		_audio.pause_song()
+	_show_pause_menu(true)
+	_update_hud()
+	queue_redraw()
+	return true
+
+
+## CONTINUAR: hides the menu and replays the 3-2-1-ROCK gate before notes move.
+func resume_game() -> bool:
+	if not _paused:
+		return false
+	_paused = false
+	_show_pause_menu(false)
+	_begin_countdown()
+	_update_hud()
+	queue_redraw()
+	return true
+
+
+## Back-to-setlist shortcut used by the pause menu.
+func press_exit() -> void:
+	if _paused:
+		_paused = false
+		_show_pause_menu(false)
+	if _audio != null and _audio.has_method("stop_all"):
+		_audio.stop_all()
+	setlist_requested.emit()
+
+
+## Restart shortcut used by the pause menu.
+func press_restart() -> void:
+	if _paused:
+		_paused = false
+		_show_pause_menu(false)
+	if _audio != null and _audio.has_method("stop_all"):
+		_audio.stop_all()
+	restart_requested.emit()
+
+
+func press_continue() -> void:
+	resume_game()
+
+
+## Discreet HUD button: toggles pause / resume instead of ending the run.
 func press_pause() -> void:
-	finish_run("pause")
+	if _paused:
+		resume_game()
+	else:
+		pause_game()
+
+
+func _begin_countdown() -> void:
+	_countdown_active = true
+	_countdown_remaining = COUNTDOWN_SECONDS
+	_rock_flash = 0.0
+	if _audio != null and _audio.has_method("pause_song"):
+		_audio.pause_song()
+	_update_countdown_label()
+
+
+func _finish_countdown() -> void:
+	_countdown_active = false
+	_countdown_remaining = 0.0
+	_rock_flash = ROCK_FLASH_SECONDS
+	if _audio != null and _audio.has_method("resume_song"):
+		_audio.resume_song()
+	_update_countdown_label()
+
+
+func _update_countdown_label() -> void:
+	if _countdown_label == null:
+		return
+	var text := get_countdown_text()
+	# Only rebuild the tween when the glyph actually changes (3 -> 2 -> 1 ...).
+	if _countdown_label.text == text \
+			and _countdown_label.visible == not text.is_empty():
+		return
+	_countdown_label.text = text
+	_countdown_label.visible = not text.is_empty()
+	if not text.is_empty() and _countdown_tween != null and _countdown_tween.is_valid():
+		_countdown_tween.kill()
+	if not text.is_empty():
+		_countdown_label.scale = Vector2(1.55, 1.55)
+		_countdown_label.modulate.a = 1.0
+		_countdown_tween = create_tween()
+		_countdown_tween.set_parallel(true)
+		_countdown_tween.tween_property(_countdown_label, "scale", Vector2.ONE, 0.22) \
+			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_countdown_tween.tween_property(_countdown_label, "modulate:a", 0.35, 0.22)
+
+
+func _show_pause_menu(visible: bool) -> void:
+	if _pause_overlay != null and is_instance_valid(_pause_overlay):
+		_pause_overlay.visible = visible
 
 
 func finish_run(reason: String = "finished") -> void:
@@ -494,7 +765,10 @@ func finish_run(reason: String = "finished") -> void:
 		return
 	_finished = true
 	_run_started = false
+	_paused = false
+	_countdown_active = false
 	_overdrive_active = false
+	_show_pause_menu(false)
 	if _stage != null and _stage.has_method("set_overdrive"):
 		_stage.set_overdrive(false)
 	if _audio != null and _audio.has_method("stop_all"):
@@ -504,7 +778,7 @@ func finish_run(reason: String = "finished") -> void:
 	var run_result: Dictionary = {}
 	if _game_state != null and _game_state.has_method("record_song_result"):
 		run_result = _game_state.record_song_result(
-			get_song_id(), _difficulty, _score, stars
+			get_song_id(), _difficulty, _score, stars, _mode
 		)
 		stars = int(run_result.get("stars", stars))
 
@@ -521,10 +795,15 @@ func finish_run(reason: String = "finished") -> void:
 		"maxCombo": _max_combo,
 		"chords": _chords,
 		"crowd": _crowd,
+		"sustainBonus": _sustain_score,
+		"sustainTicks": _sustain_ticks,
+		"sustainNotes": _sustain_notes,
+		"earlyReleases": _early_releases,
 		"stars": stars,
 		"songId": get_song_id(),
 		"songTitle": get_song_title(),
 		"difficulty": _difficulty,
+		"mode": _mode,
 		"xpGained": int(run_result.get("xpGained", 0)),
 		"coinsGained": int(run_result.get("coinsGained", 0)),
 		"level": int(run_result.get(
@@ -580,6 +859,10 @@ func _build_chart() -> void:
 func _reset_run_state() -> void:
 	_run_time = 0.0
 	_finished = false
+	_paused = false
+	_countdown_active = false
+	_countdown_remaining = 0.0
+	_rock_flash = 0.0
 	_score = 0
 	_combo = 0
 	_max_combo = 0
@@ -600,6 +883,11 @@ func _reset_run_state() -> void:
 	_hit_flash = [0.0, 0.0, 0.0, 0.0]
 	_shake_strength = 0.0
 	_shake_time = 0.0
+	_sustain_timers = [0.0, 0.0, 0.0, 0.0]
+	_sustain_score = 0
+	_sustain_ticks = 0
+	_sustain_notes = 0
+	_early_releases = 0
 
 
 # ---------------------------------------------------------------------------
@@ -685,8 +973,10 @@ func _apply_hit(index: int, judgment: String) -> Dictionary:
 		_audio.set_instrument_active(true)
 
 	var duration := float(note.get("duration", 0.0))
-	if duration >= 0.45:
+	if duration >= SUSTAIN_MIN_SECONDS:
 		_active_sustains[lane] = note
+		_sustain_timers[lane] = 0.0
+		_sustain_notes += 1
 
 	_update_hud()
 	queue_redraw()
@@ -793,7 +1083,7 @@ func _find_nearest_note(lane: int, sustain_only: bool) -> int:
 		var note: Dictionary = _notes[i]
 		if bool(note.get("judged", false)) or int(note.get("lane", -1)) != lane:
 			continue
-		if sustain_only and float(note.get("duration", 0.0)) < 0.45:
+		if sustain_only and float(note.get("duration", 0.0)) < SUSTAIN_MIN_SECONDS:
 			continue
 		var delta := absf(float(note.get("time", 0.0)) - _run_time)
 		if delta < best_delta:
@@ -837,8 +1127,22 @@ func _process(delta: float) -> void:
 	_update_pad_centers()
 	_update_spectrum()
 	_update_stage(delta)
+	if _rock_flash > 0.0:
+		_rock_flash = maxf(0.0, _rock_flash - delta)
+		if _rock_flash <= 0.0:
+			_update_countdown_label()
 	if not _run_started or _finished:
 		queue_redraw()
+		return
+	if _paused:
+		queue_redraw()
+		return
+	if _countdown_active:
+		_countdown_remaining = maxf(0.0, _countdown_remaining - delta)
+		_update_countdown_label()
+		queue_redraw()
+		if _countdown_remaining <= 0.0:
+			_finish_countdown()
 		return
 
 	var previous := _run_time
@@ -882,17 +1186,39 @@ func _tick_sustains(from_time: float, to_time: float) -> void:
 	for lane in range(LANE_COUNT):
 		var note: Variant = _active_sustains[lane]
 		if note == null:
+			if _stage != null and _stage.has_method("set_sustain_lane"):
+				_stage.set_sustain_lane(lane, false)
 			continue
 		var end_time := float(note["time"]) + float(note["duration"])
-		if from_time < end_time:
-			var active_seconds := minf(to_time - from_time, end_time - from_time)
+		var held := bool(_held_lanes[lane])
+		if _stage != null and _stage.has_method("set_sustain_lane"):
+			_stage.set_sustain_lane(lane, held and to_time <= end_time + 0.05)
+		if held and from_time < end_time:
+			var active_seconds := minf(to_time, end_time) - maxf(from_time,
+				float(note.get("time", 0.0)))
 			if active_seconds > 0.0:
-				_score += int(round(SUSTAIN_RATE * active_seconds * _score_multiplier()))
+				_sustain_timers[lane] = float(_sustain_timers[lane]) + active_seconds
+				var ticks := int(floor(float(_sustain_timers[lane])
+					/ SUSTAIN_TICK_SECONDS))
+				if ticks > 0:
+					_sustain_timers[lane] = float(_sustain_timers[lane]) \
+						- float(ticks) * SUSTAIN_TICK_SECONDS
+					var gained := int(round(
+						SUSTAIN_TICK_SCORE * float(ticks) * _score_multiplier()
+					))
+					_score += gained
+					_sustain_score += gained
+					_sustain_ticks += ticks
 				if _audio != null and _audio.has_method("set_instrument_active"):
 					_audio.set_instrument_active(true)
 		if to_time >= end_time - 0.001:
-			_score += SUSTAIN_COMPLETE_BONUS * get_multiplier()
+			var bonus := SUSTAIN_COMPLETE_BONUS * get_multiplier()
+			_score += bonus
+			_sustain_score += bonus
 			_active_sustains[lane] = null
+			_sustain_timers[lane] = 0.0
+			if _stage != null and _stage.has_method("set_sustain_lane"):
+				_stage.set_sustain_lane(lane, false)
 			if _audio != null and _audio.has_method("set_instrument_active"):
 				_audio.set_instrument_active(true)
 
@@ -989,12 +1315,12 @@ func _build_hud() -> void:
 	_time_label = _hud_label("00:00 / 00:00", Vector2(1012, 640), Vector2(240, 22), 12,
 		ThemeFactoryScript.MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
 
-	_pause_button = ThemeFactoryScript.make_button("PAUSA / SALIR", "ghost")
+	_pause_button = ThemeFactoryScript.make_button("PAUSA (P)", "ghost")
 	_pause_button.position = Vector2(1140, 14)
 	_pause_button.size = Vector2(116, 30)
 	_pause_button.custom_minimum_size = Vector2(116, 30)
 	_pause_button.add_theme_font_size_override("font_size", 10)
-	_pause_button.tooltip_text = "Pausa / Terminar"
+	_pause_button.tooltip_text = "Pausa / continuar (P o Escape)"
 	_pause_button.pressed.connect(_on_pause_pressed)
 	add_child(_pause_button)
 
@@ -1035,7 +1361,101 @@ func _build_hud() -> void:
 		add_child(star)
 		_live_stars.append(star)
 
+	_build_pause_overlay()
+	_build_countdown_label()
 	_update_hud()
+
+
+func _build_pause_overlay() -> void:
+	_pause_overlay = Control.new()
+	_pause_overlay.name = "PauseOverlay"
+	_pause_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pause_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_pause_overlay.visible = false
+	add_child(_pause_overlay)
+
+	var dim := ColorRect.new()
+	dim.color = Color(ThemeFactoryScript.BG, 0.72)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pause_overlay.add_child(dim)
+
+	var card := PanelContainer.new()
+	card.anchor_left = 0.5
+	card.anchor_right = 0.5
+	card.anchor_top = 0.5
+	card.anchor_bottom = 0.5
+	card.offset_left = -260.0
+	card.offset_right = 260.0
+	card.offset_top = -200.0
+	card.offset_bottom = 200.0
+	card.add_theme_stylebox_override(
+		"panel",
+		ThemeFactoryScript.panel_style(
+			Color(ThemeFactoryScript.CARD, 0.94), ThemeFactoryScript.NEON_CYAN,
+			3, 22, 22
+		)
+	)
+	_pause_overlay.add_child(card)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	card.add_child(box)
+
+	var title := ThemeFactoryScript.make_label("PAUSA", 40, ThemeFactoryScript.NEON_CYAN)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_constant_override("outline_size", 8)
+	title.add_theme_color_override("font_outline_color", Color(ThemeFactoryScript.BG, 0.9))
+	box.add_child(title)
+
+	var hint := ThemeFactoryScript.make_label(
+		"Reloj y música congelados · P o Escape para volver", 11,
+		ThemeFactoryScript.MUTED
+	)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(hint)
+
+	var keys := ThemeFactoryScript.make_label("A   S   J   K", 22,
+		ThemeFactoryScript.GOLD)
+	keys.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(keys)
+
+	_pause_continue_button = ThemeFactoryScript.make_button("CONTINUAR (P)", "primary")
+	_pause_continue_button.add_theme_font_size_override("font_size", 18)
+	_pause_continue_button.custom_minimum_size = Vector2(0, 54)
+	_pause_continue_button.pressed.connect(press_continue)
+	box.add_child(_pause_continue_button)
+
+	var restart := ThemeFactoryScript.make_button("REINICIAR", "secondary")
+	restart.add_theme_font_size_override("font_size", 15)
+	restart.custom_minimum_size = Vector2(0, 46)
+	restart.pressed.connect(press_restart)
+	box.add_child(restart)
+
+	var exit_button := ThemeFactoryScript.make_button("SALIR AL SETLIST", "ghost")
+	exit_button.add_theme_font_size_override("font_size", 15)
+	exit_button.custom_minimum_size = Vector2(0, 46)
+	exit_button.pressed.connect(press_exit)
+	box.add_child(exit_button)
+
+
+func _build_countdown_label() -> void:
+	_countdown_label = ThemeFactoryScript.make_label("", 132, ThemeFactoryScript.GOLD)
+	_countdown_label.name = "CountdownLabel"
+	_countdown_label.anchor_left = 0.0
+	_countdown_label.anchor_right = 1.0
+	_countdown_label.anchor_top = 0.30
+	_countdown_label.anchor_bottom = 0.70
+	_countdown_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_countdown_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_countdown_label.pivot_offset = Vector2(640.0, 180.0)
+	_countdown_label.add_theme_constant_override("outline_size", 18)
+	_countdown_label.add_theme_color_override(
+		"font_outline_color", Color(ThemeFactoryScript.BG, 0.95)
+	)
+	_countdown_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_countdown_label.visible = false
+	add_child(_countdown_label)
 
 
 func _hud_label(
@@ -1120,6 +1540,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var key := event as InputEventKey
 	if key.pressed and not key.echo:
+		if InputMap.has_action("pause_game") and key.is_action_pressed("pause_game"):
+			press_pause()
+			get_viewport().set_input_as_handled()
+			return
 		if key.physical_keycode == KEY_SPACE or key.keycode == KEY_SPACE:
 			if activate_overdrive():
 				get_viewport().set_input_as_handled()
@@ -1311,7 +1735,8 @@ func _draw() -> void:
 	_draw_right_panel()
 	_draw_spectrum()
 	_draw_combo_background()
-	_draw_pads()
+	# The four flat 2D pads are gone: the chrome receptors, neon cores, metal
+	# A/S/J/K plates and spark jets live in the 3D stage now.
 	_draw_floating_texts()
 
 
@@ -1478,27 +1903,6 @@ func _draw_combo_background() -> void:
 		HORIZONTAL_ALIGNMENT_CENTER, 620.0, font_size, color)
 
 
-func _draw_pads() -> void:
-	var font := ThemeDB.fallback_font
-	for lane in range(LANE_COUNT):
-		var center := float(_pad_centers[lane])
-		var lane_color: Color = ThemeFactoryScript.LANE_COLORS[lane]
-		var pad := Rect2(center - 66.0, TOUCH_TOP, 132.0, 128.0)
-		var flash := float(_hit_flash[lane])
-		draw_rect(pad, Color(lane_color, 0.10 + 0.16 * flash), true)
-		draw_rect(pad, Color(lane_color, 0.45 + 0.40 * flash), false,
-			2.0 + 2.0 * flash)
-		# Luminous inner core.
-		draw_circle(Vector2(center, TOUCH_TOP + 46.0), 34.0 + 10.0 * flash,
-			Color(lane_color, 0.22 + 0.38 * flash))
-		draw_circle(Vector2(center, TOUCH_TOP + 46.0), 24.0,
-			Color(lane_color, 0.55))
-		if font != null:
-			draw_string(font, Vector2(center - 30.0, TOUCH_TOP + 104.0),
-				str(ThemeFactoryScript.LANE_KEYS[lane]),
-				HORIZONTAL_ALIGNMENT_CENTER, 60.0, 24, lane_color)
-
-
 func _draw_floating_texts() -> void:
 	var font := ThemeDB.fallback_font
 	if font == null:
@@ -1519,7 +1923,7 @@ func _draw_floating_texts() -> void:
 
 func _star_thresholds() -> Array:
 	if _game_state != null and _game_state.has_method("get_star_thresholds"):
-		return _game_state.get_star_thresholds(get_song_id(), _difficulty)
+		return _game_state.get_star_thresholds(get_song_id(), _difficulty, _mode)
 	return [16000.0, 34000.0, 58000.0]
 
 

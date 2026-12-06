@@ -20,6 +20,7 @@ const REAL_SONG_IDS := [
 	"hotel_california", "master_of_puppets", "through_the_fire",
 ]
 const DIFFICULTIES := ["easy", "normal", "hard", "expert"]
+const MODES := ["full", "short"]
 
 const SAVE_PATH := "user://save.json"
 const STARTER_PIECE_ID := "squier_tele_butterscotch"
@@ -126,7 +127,7 @@ func _test_replay_codec() -> void:
 # ---------------------------------------------------------------------------
 
 func _test_real_song_content() -> void:
-	print("\n[content] six real songs and 24 onset beatmaps")
+	print("\n[content] six real songs and 48 onset beatmaps")
 	_check(FileAccess.file_exists(SONGS_PATH), "songs.json exists")
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(SONGS_PATH))
 	_check(parsed is Array, "songs.json is an array")
@@ -143,14 +144,24 @@ func _test_real_song_content() -> void:
 		_check(REAL_SONG_IDS.has(song_id), "%s is a real song id" % song_id)
 		_check(not str(song.get("artist", "")).is_empty(),
 			"%s has a real artist" % song_id)
-		_approx(float(song.get("duration", 0.0)), 65.0, 0.001,
-			"%s lasts 65 s" % song_id)
-		var audio_path := str(song.get("audioPath", ""))
-		_check(FileAccess.file_exists(audio_path), "%s OGG exists" % song_id)
-		for difficulty: String in DIFFICULTIES:
-			var beatmap := "res://data/beatmaps/%s_%s.json" % [song_id, difficulty]
-			_check(FileAccess.file_exists(beatmap),
-				"%s %s beatmap exists" % [song_id, difficulty])
+		_check(float(song.get("fullDuration", 0.0)) > 30.0
+			and float(song.get("fullDuration", 0.0)) <= 300.05,
+			"%s full master is <= 300 s" % song_id)
+		_check(float(song.get("shortDuration", 0.0)) > 30.0
+			and float(song.get("shortDuration", 0.0)) <= 65.5,
+			"%s short master is ~65 s" % song_id)
+		for mode: String in MODES:
+			var audio_path := str(song.get(
+				mode + "AudioPath", song.get("audioPath", "")
+			))
+			_check(FileAccess.file_exists(audio_path),
+				"%s %s OGG exists" % [song_id, mode])
+			for difficulty: String in DIFFICULTIES:
+				var beatmap := "res://data/beatmaps/%s_%s_%s.json" % [
+					song_id, mode, difficulty,
+				]
+				_check(FileAccess.file_exists(beatmap),
+					"%s %s %s beatmap exists" % [song_id, mode, difficulty])
 
 
 func _test_stage3d_scene() -> void:
@@ -181,6 +192,13 @@ func _test_stage3d_scene() -> void:
 	_check(stage.is_built(), "stage builds its geometry")
 	_check(stage.has_camera(), "stage exposes a Camera3D")
 	_eq(stage.get_receptor_count(), 4, "four receptors")
+	_eq(stage.get_receptor_key_label(0), "A", "first receptor is A")
+	_eq(stage.get_receptor_key_label(1), "S", "second receptor is S")
+	_eq(stage.get_receptor_key_label(2), "J", "third receptor is J")
+	_eq(stage.get_receptor_key_label(3), "K", "fourth receptor is K")
+	_eq(stage.get_receptor_label_count(), 4, "four illuminated key plates")
+	_check(stage.get_sustain_fx_count() >= 8, "sustain jets + arcs are mounted")
+	_check(stage.get_spotlight_count() >= 4, "cinematic spotlights are mounted")
 	_check(stage.get_gpu_particle_count() >= 5, "GPUParticles3D are mounted")
 	_check(stage.get_showcase_node() != null, "3D guitar showcase is mounted")
 	var environment: Environment = stage.get_environment()
@@ -190,6 +208,10 @@ func _test_stage3d_scene() -> void:
 		_check(environment.fog_enabled, "neon fog is enabled")
 	stage.set_menu_mode(true)
 	_check(stage.is_menu_mode(), "menu mode is available for the Hangar")
+	stage.set_celebration(2)
+	_check(stage.is_celebration_active(), "PostRun celebration mode is available")
+	_eq(stage.get_celebration_stars(), 2, "celebration keeps the earned stars")
+	stage.set_celebration(-1)
 	stage.queue_free()
 	await process_frame
 
@@ -200,6 +222,9 @@ func _test_stage3d_scene() -> void:
 
 func _test_web_bridge_autoload() -> Variant:
 	print("\n[WebBridge] autoload and payloads")
+	_check(InputMap.has_action("pause_game"), "P / Escape pause action is registered")
+	_check(InputMap.has_action("lane_0") and InputMap.has_action("lane_3"),
+		"two-handed lane actions are registered")
 	_check(ProjectSettings.has_setting("autoload/WebBridge"),
 		"project.godot registers the WebBridge autoload")
 	var bridge: Variant = root.get_node_or_null("WebBridge")
@@ -302,6 +327,15 @@ func _test_postrun_bridge(main: Variant, bridge: Variant, game_state: Variant) -
 	_eq(main.get_current_view_name(), "post_run", "Main switches to PostRun")
 	if post == null:
 		return
+
+	_eq(post.get_rank(), "A", "two stars stamp an A rank")
+	_check(post.get_rank_label() != null, "giant rank label exists")
+	_check(post.get_stage() != null, "PostRun celebrates on the 3D stage")
+	if post.get_stage() != null:
+		_eq(int(post.get_stage().get_celebration_stars()), 2,
+			"celebration stage receives the stars")
+	_eq(post.get_precision_bar_count(), 4,
+		"PERFECT / GOOD / SUSTAIN / COMBO bars are rendered")
 
 	if bridge != null:
 		var coupon_message: Dictionary = bridge.get_last_message()

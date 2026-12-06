@@ -214,6 +214,8 @@ var _instrument_volume_db := INSTRUMENT_ACTIVE_DB
 var _studios_by_genre: Dictionary = {}  # genre -> bpm
 var _songs_by_id: Dictionary = {}
 var _song_id := ""
+## Selected master: "full" (default, up to 300 s) or "short" (65 s climax).
+var _song_mode := "full"
 var _overdrive_active := false
 ## Overdrive 3D: the six real songs are one complete 65 s master, not a pair
 ## of loops. `_single_track` changes the clock and the overdrive gain path.
@@ -271,12 +273,14 @@ func _process(delta: float) -> void:
 # Guitar Flash Edition public API — song playback
 # ---------------------------------------------------------------------------
 
-## Starts the song for `song_id`.
+## Starts the song for `song_id` in `mode` ("full" by default, or "short").
 ##
-## Overdrive 3D songs are a single complete master (`audioPath` /
-## `backingPath`, `fullSong = true`). The legacy two-loop pair still works if
-## `leadPath` points at an existing stream, which keeps old beatmaps playable.
-func start_song(song_id: String) -> bool:
+## Overdrive 3D songs publish two complete masters per track —
+## ``<songId>_full.ogg`` (up to 300 s) and ``<songId>_short.ogg`` (65 s
+## climax) — both flagged `fullSong = true`. The legacy two-loop pair still
+## works if `leadPath` points at an existing stream, which keeps old beatmaps
+## playable.
+func start_song(song_id: String, mode: String = "full") -> bool:
 	_ensure_ready()
 	_ensure_master_bus_audible()
 	_stop_track()
@@ -285,12 +289,19 @@ func start_song(song_id: String) -> bool:
 	if song.is_empty():
 		push_error("AudioDirector.start_song: unknown song '%s'." % song_id)
 		return false
+	var resolved_mode := _resolve_song_mode(song, mode)
 	# songs.json may point at any external .ogg (drop-in replacement) without
-	# touching code; the conventional path is only the fallback.
-	var backing_path := str(song.get(
-		"audioPath",
-		song.get("backingPath", SONG_BACKING_FORMAT % song_id)
+	# touching code; the per-mode convention is only the fallback.
+	var mode_path := str(song.get(
+		resolved_mode + "AudioPath",
+		"res://assets/audio/songs/%s_%s.ogg" % [song_id, resolved_mode]
 	))
+	var backing_path := mode_path
+	if not ResourceLoader.exists(backing_path):
+		backing_path = str(song.get(
+			"audioPath",
+			song.get("backingPath", SONG_BACKING_FORMAT % song_id)
+		))
 	var lead_path := str(song.get("leadPath", ""))
 	var wants_full_song := bool(song.get("fullSong", false))
 	if lead_path == backing_path:
@@ -300,6 +311,7 @@ func start_song(song_id: String) -> bool:
 		and not lead_path.is_empty()
 		and ResourceLoader.exists(lead_path)
 	)
+	_song_mode = resolved_mode
 	_song_bpm = maxf(1.0, float(song.get("bpm", DEFAULT_GENRE_BPM.get(
 		str(song.get("genreTag", song.get("genre", "rock"))),
 		DEFAULT_GENRE_BPM["rock"]
@@ -307,7 +319,7 @@ func start_song(song_id: String) -> bool:
 	# Web single-threaded: the browser owns decoding and playback. No
 	# AudioStreamPlayer, no OGG parsing, no FFT on the main thread.
 	if OS.has_feature("web"):
-		return _start_web_song(song_id, song)
+		return _start_web_song(song_id, song, resolved_mode)
 
 	var backing_stream := _load_stream(backing_path, not wants_full_song)
 	var lead_stream: AudioStream = null
@@ -325,7 +337,7 @@ func start_song(song_id: String) -> bool:
 	_single_track = not has_lead
 	_song_duration = backing_stream.get_length()
 	_loop_duration = maxf(1.0, float(song.get(
-		"loopDuration",
+		resolved_mode + "Duration",
 		float(song.get("duration", _song_duration))
 	)))
 	_instrument_active = true
@@ -352,19 +364,20 @@ func start_song(song_id: String) -> bool:
 ## Web branch of `start_song`: hands the master to a native HTMLAudioElement.
 ## The Godot players stay silent (and unloaded) so no OGG decode or buffer
 ## mixing ever runs on the main thread.
-func _start_web_song(song_id: String, song: Dictionary) -> bool:
+func _start_web_song(song_id: String, song: Dictionary, mode: String) -> bool:
 	_ensure_web_audio_api()
 	_song_id = song_id
+	_song_mode = mode
 	_track_genre = str(song.get("genreTag", song.get("genre", "rock")))
 	_track_instrument = "master"
 	_single_track = true
 	_song_duration = maxf(1.0, float(song.get(
-		"duration",
-		float(song.get("loopDuration", 65.0))
+		mode + "Duration",
+		float(song.get("duration", song.get("loopDuration", 65.0)))
 	)))
 	_loop_duration = maxf(1.0, float(song.get(
-		"loopDuration",
-		float(song.get("duration", _song_duration))
+		mode + "Duration",
+		float(song.get("loopDuration", _song_duration))
 	)))
 	_instrument_active = true
 	_overdrive_active = false
@@ -387,20 +400,38 @@ func _start_web_song(song_id: String, song: Dictionary) -> bool:
 		_instrument_player.stream = null
 
 	_web_call("start", [
-		WEB_SONGS_BASE_URL + _web_song_stem(song_id, song) + ".ogg",
+		WEB_SONGS_BASE_URL + _web_song_stem(song_id, song, mode) + ".ogg",
 	])
 	_web_apply_volume()
 	return true
 
 
+## Resolves a requested mode against the song's published masters. Unknown
+## modes and songs without that mode fall back to `defaultMode` (full).
+func _resolve_song_mode(song: Dictionary, requested: String) -> String:
+	var mode := requested.to_lower()
+	if mode != "full" and mode != "short":
+		mode = "full"
+	var available: Variant = song.get("modes", [])
+	if available is Array and not (available as Array).is_empty() \
+			and not (available as Array).has(mode):
+		mode = str(song.get("defaultMode", "full"))
+	if mode != "short":
+		mode = "full"
+	return mode
+
+
 ## Publishes a standalone master under the element's static URL. songs.json
 ## keeps `res://` paths for Desktop; only the file name is reused in Web.
-func _web_song_stem(song_id: String, song: Dictionary) -> String:
-	var path := str(song.get("audioPath", song.get("backingPath", "")))
+func _web_song_stem(song_id: String, song: Dictionary, mode: String) -> String:
+	var path := str(song.get(
+		mode + "AudioPath",
+		song.get("audioPath", song.get("backingPath", ""))
+	))
 	var file := path.get_file()
 	if file.to_lower().ends_with(".ogg"):
 		return file.get_basename()
-	return song_id
+	return "%s_%s" % [song_id, mode]
 
 
 ## Enables/disables the Overdrive presence boost without touching the clock.
@@ -616,6 +647,11 @@ func get_overdrive_boost_db() -> float:
 
 func get_song_id() -> String:
 	return _song_id
+
+
+## Current duration mode: "full" (up to 300 s) or "short" (65 s climax).
+func get_song_mode() -> String:
+	return _song_mode
 
 
 # ---------------------------------------------------------------------------
@@ -1167,6 +1203,7 @@ func _stop_track() -> void:
 	_track_running = false
 	_track_start_usec = 0
 	_song_id = ""
+	_song_mode = "full"
 	_overdrive_active = false
 	_single_track = false
 	_song_duration = 0.0

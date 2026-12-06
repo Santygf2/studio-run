@@ -22,6 +22,7 @@ var _last_result: Dictionary = {}
 var _last_piece_id := ""
 var _last_song_id := ""
 var _last_difficulty := "normal"
+var _last_mode := "full"
 var _last_toast := ""
 
 var _transition_tween: Tween
@@ -72,6 +73,10 @@ func get_last_difficulty() -> String:
 	return _last_difficulty
 
 
+func get_last_mode() -> String:
+	return _last_mode
+
+
 func get_last_piece_id() -> String:
 	return _last_piece_id
 
@@ -92,8 +97,10 @@ func show_setlist() -> void:
 	_show_hangar(true)
 
 
-## Launches a live run for a song + difficulty + guitar.
-func start_live(song_id: String, difficulty: String, piece_id: String) -> bool:
+## Launches a live run for a song + difficulty + guitar in the requested
+## duration mode ("full" by default, or the 65 s "short" climax).
+func start_live(song_id: String, difficulty: String, piece_id: String,
+		mode: String = "full") -> bool:
 	if _game_state == null:
 		return false
 	var song: Dictionary = _game_state.get_song(song_id)
@@ -104,6 +111,13 @@ func start_live(song_id: String, difficulty: String, piece_id: String) -> bool:
 	var available: Array = song.get("difficulties", [])
 	if not available.has(difficulty):
 		return false
+	var modes: Variant = song.get("modes", ["full"])
+	var resolved_mode := "short" if mode == "short" else "full"
+	if modes is Array and not (modes as Array).is_empty() \
+			and not (modes as Array).has(resolved_mode):
+		resolved_mode = str(song.get("defaultMode", "full"))
+	if resolved_mode != "short":
+		resolved_mode = "full"
 	var piece: Dictionary = _game_state.get_piece(piece_id)
 	if piece.is_empty():
 		return false
@@ -112,10 +126,13 @@ func start_live(song_id: String, difficulty: String, piece_id: String) -> bool:
 	_last_piece_id = piece_id
 	_last_song_id = song_id
 	_last_difficulty = difficulty
+	_last_mode = resolved_mode
 
 	var view := FretboardViewScript.new()
-	view.configure(_game_state, _audio, piece, song, difficulty)
+	view.configure(_game_state, _audio, piece, song, difficulty, resolved_mode)
 	view.finished.connect(_on_run_finished)
+	view.restart_requested.connect(_on_retry)
+	view.setlist_requested.connect(show_setlist)
 	_swap_view(view)
 	var started: bool = view.start_run()
 	if not started:
@@ -225,8 +242,9 @@ func _show_hangar(open_setlist: bool = false) -> void:
 		view.show_setlist_tab()
 
 
-func _on_play_requested(song_id: String, difficulty: String, piece_id: String) -> void:
-	start_live(song_id, difficulty, piece_id)
+func _on_play_requested(song_id: String, difficulty: String, piece_id: String,
+		mode: String = "full") -> void:
+	start_live(song_id, difficulty, piece_id, mode)
 
 
 func _on_run_finished(result: Dictionary) -> void:
@@ -237,6 +255,8 @@ func _on_run_finished(result: Dictionary) -> void:
 		_last_song_id = str(result.get("songId", ""))
 	if not str(result.get("difficulty", "")).is_empty():
 		_last_difficulty = str(result.get("difficulty", ""))
+	if not str(result.get("mode", "")).is_empty():
+		_last_mode = str(result.get("mode", ""))
 
 	var view := PostRunViewScript.new()
 	view.configure(result, _game_state, _audio)
@@ -249,7 +269,7 @@ func _on_run_finished(result: Dictionary) -> void:
 
 
 func _on_retry() -> void:
-	start_live(_last_song_id, _last_difficulty, _last_piece_id)
+	start_live(_last_song_id, _last_difficulty, _last_piece_id, _last_mode)
 
 
 func _on_open_store_requested(slug: String) -> void:

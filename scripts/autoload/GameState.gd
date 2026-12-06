@@ -332,10 +332,45 @@ func get_best_song_stars(song_id: String) -> int:
 	return best
 
 
-## Per-song thresholds scaled by difficulty. Returns [1 star, 2 stars, 3 stars].
-func get_star_thresholds(song_id: String, difficulty: String) -> Array:
+## Published duration modes for a song. Falls back to full-only for legacy data.
+func get_song_modes(song_id: String) -> Array[String]:
+	var song: Dictionary = get_song(song_id)
+	var raw: Variant = song.get("modes", ["full"])
+	var result: Array[String] = []
+	if raw is Array:
+		for value: Variant in raw:
+			result.append(str(value))
+	if result.is_empty():
+		result.append("full")
+	return result
+
+
+func get_default_mode(song_id: String) -> String:
+	var song: Dictionary = get_song(song_id)
+	var mode := str(song.get("defaultMode", "full"))
+	return "short" if mode == "short" else "full"
+
+
+## Audible length of a song for `mode` ("full" by default).
+func get_song_duration(song_id: String, mode: String = "full") -> float:
+	var song: Dictionary = get_song(song_id)
+	if mode == "short":
+		return maxf(0.0, float(song.get(
+			"shortDuration", song.get("duration", 65.0)
+		)))
+	return maxf(0.0, float(song.get(
+		"fullDuration", song.get("duration", 65.0)
+	)))
+
+
+## Per-song thresholds scaled by difficulty and duration mode.
+## Returns [1 star, 2 stars, 3 stars].
+func get_star_thresholds(song_id: String, difficulty: String,
+		mode: String = "full") -> Array:
 	var song: Dictionary = get_song(song_id)
 	var raw: Variant = song.get("starThresholds", [16000, 34000, 58000])
+	if mode == "short" and song.has("shortStarThresholds"):
+		raw = song.get("shortStarThresholds")
 	var factor := float(DIFFICULTY_STAR_FACTOR.get(difficulty, 1.0))
 	var result: Array = []
 	if raw is Array:
@@ -346,8 +381,9 @@ func get_star_thresholds(song_id: String, difficulty: String) -> Array:
 	return result
 
 
-func compute_stars(score: int, song_id: String, difficulty: String) -> int:
-	var thresholds: Array = get_star_thresholds(song_id, difficulty)
+func compute_stars(score: int, song_id: String, difficulty: String,
+		mode: String = "full") -> int:
+	var thresholds: Array = get_star_thresholds(song_id, difficulty, mode)
 	var stars := 0
 	for index in range(thresholds.size()):
 		if score >= int(round(float(thresholds[index]))):
@@ -356,8 +392,9 @@ func compute_stars(score: int, song_id: String, difficulty: String) -> int:
 
 
 ## Applies a finished song: score, coins, XP, best stars and the reward guitar.
+## `mode` records which duration master was played ("full" by default).
 func record_song_result(song_id: String, difficulty: String,
-		score: int, stars: int) -> Dictionary:
+		score: int, stars: int, mode: String = "full") -> Dictionary:
 	var previous_level := level
 	var per_song: Variant = song_stars.get(song_id, {})
 	if not per_song is Dictionary:
@@ -394,6 +431,7 @@ func record_song_result(song_id: String, difficulty: String,
 	return {
 		"songId": song_id,
 		"difficulty": difficulty,
+		"mode": mode,
 		"score": score,
 		"stars": final_stars,
 		"previousStars": previous_stars,

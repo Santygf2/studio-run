@@ -15,7 +15,11 @@ signal share_requested
 
 const ThemeFactoryScript = preload("res://scripts/ui/ThemeFactory.gd")
 const VectorStarScript = preload("res://scripts/ui/VectorStar.gd")
+const ShockwaveScript = preload("res://scripts/ui/Shockwave.gd")
 const ReplayCodecScript = preload("res://scripts/core/ReplayCodec.gd")
+const Stage3DScene = preload("res://scenes/Stage3D.tscn")
+const VIEW_WIDTH := 1280.0
+const VIEW_HEIGHT := 720.0
 const COUPON_CODES := ["STUDIO-RARE-10", "STUDIO-LEGEND-15", "STUDIO-HALF-20"]
 const DIFFICULTY_LABELS := {
 	"easy": "FÁCIL",
@@ -38,6 +42,16 @@ var _unlock_modal: Control
 var _store_slug := ""
 var _last_share_token := ""
 
+## Celebrating 3D arena behind the results panels.
+var _stage: Node3D = null
+var _stage_viewport: SubViewport = null
+var _stage_container: SubViewportContainer = null
+var _rank_label: Label
+var _rank_value := "C"
+var _precision_bars: Dictionary = {}
+var _precision_targets: Dictionary = {}
+var _shockwave_spawned := 0
+
 
 func configure(result: Dictionary, game_state: Node, audio: Node = null) -> void:
 	_result = result.duplicate(true)
@@ -46,11 +60,33 @@ func configure(result: Dictionary, game_state: Node, audio: Node = null) -> void
 
 
 func _ready() -> void:
+	_rank_value = _compute_rank()
+	_build_stage_background()
 	_build()
 	_notify_new_coupons()
 	_animate_stars()
 	_animate_score()
+	_animate_rank()
+	_animate_precision_bars()
+	set_process(true)
 	call_deferred("_maybe_show_unlock_modal")
+
+
+func _process(delta: float) -> void:
+	if _stage == null or not is_instance_valid(_stage):
+		return
+	var piece := _result_piece()
+	if _stage.has_method("update_menu"):
+		_stage.update_menu(delta, piece)
+	elif _stage.has_method("update_state"):
+		_stage.update_state(delta, {
+			"run_time": 0.0,
+			"overdrive": false,
+			"held_lanes": [false, false, false, false],
+			"active_sustains": [],
+			"spectrum": [0.2, 0.14, 0.1, 0.06],
+			"spectrum_energy": 0.15,
+		})
 
 
 func get_view_id() -> String:
@@ -135,9 +171,112 @@ func get_store_slug() -> String:
 	return _store_slug
 
 
+func get_stage() -> Node3D:
+	return _stage
+
+
+## Letter rank: 3 stars = S, 2 = A, 1 = B, 0 = C/D by score.
+func get_rank() -> String:
+	return _rank_value
+
+
+func get_rank_label() -> Label:
+	return _rank_label
+
+
+func get_precision_bar_count() -> int:
+	return _precision_bars.size()
+
+
+func get_precision_bar_value(key: String) -> float:
+	var bar: ProgressBar = _precision_bars.get(key)
+	return bar.value if bar != null else 0.0
+
+
+func get_shockwave_count() -> int:
+	return _shockwave_spawned
+
+
+func _compute_rank() -> String:
+	var stars := get_stars()
+	if stars >= 3:
+		return "S"
+	if stars == 2:
+		return "A"
+	if stars == 1:
+		return "B"
+	if get_score() <= 0:
+		return "D"
+	var perfect := int(_result.get("perfect", 0))
+	var total := perfect + int(_result.get("good", 0)) + int(_result.get("miss", 0))
+	if total > 0 and float(perfect) / float(total) >= 0.5:
+		return "C"
+	return "C"
+
+
 # ---------------------------------------------------------------------------
 # Build
 # ---------------------------------------------------------------------------
+
+## The concert keeps celebrating behind the results: gold fireworks for a
+## starred run, cold blue lights for a failed one.
+func _build_stage_background() -> void:
+	_stage_viewport = SubViewport.new()
+	_stage_viewport.name = "PostRunStageViewport"
+	_stage_viewport.size = Vector2i(int(VIEW_WIDTH), int(VIEW_HEIGHT))
+	_stage_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_stage_viewport.msaa_3d = Viewport.MSAA_DISABLED
+	_stage_viewport.scaling_3d_scale = 0.72
+
+	_stage = Stage3DScene.instantiate() as Node3D
+	if _stage == null:
+		return
+	_stage.name = "PostRunStage3D"
+	var piece := _result_piece()
+	var song := _result_song()
+	if _stage.has_method("configure"):
+		_stage.configure(piece, song, str(_result.get("difficulty", "normal")))
+	_stage_viewport.add_child(_stage)
+
+	_stage_container = SubViewportContainer.new()
+	_stage_container.name = "PostRunStageContainer"
+	_stage_container.stretch = false
+	_stage_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stage_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_stage_container.show_behind_parent = true
+	_stage_container.modulate = Color(0.92, 0.92, 0.96, 1.0)
+	_stage_container.add_child(_stage_viewport)
+	add_child(_stage_container)
+
+	if _stage.has_method("set_menu_mode"):
+		_stage.set_menu_mode(true)
+	elif _stage.has_method("enter_menu"):
+		_stage.enter_menu()
+	if _stage.has_method("set_celebration"):
+		_stage.set_celebration(get_stars())
+
+
+func _result_piece() -> Dictionary:
+	var piece_id := str(_result.get("pieceId", ""))
+	if piece_id.is_empty():
+		var new_pieces := _new_pieces()
+		if not new_pieces.is_empty():
+			piece_id = str(new_pieces[0])
+	if piece_id.is_empty() or _game_state == null:
+		return {}
+	if _game_state.has_method("get_piece"):
+		return _game_state.get_piece(piece_id)
+	return {}
+
+
+func _result_song() -> Dictionary:
+	var song_id := str(_result.get("songId", ""))
+	if song_id.is_empty() or _game_state == null:
+		return {}
+	if _game_state.has_method("get_song"):
+		return _game_state.get_song(song_id)
+	return {}
+
 
 func _build() -> void:
 	var margin := MarginContainer.new()
@@ -158,7 +297,7 @@ func _build() -> void:
 	left.add_theme_stylebox_override(
 		"panel",
 		ThemeFactoryScript.panel_style(
-			Color(ThemeFactoryScript.BG, 0.78), ThemeFactoryScript.GOLD, 2, 18, 16
+			Color(ThemeFactoryScript.BG, 0.60), ThemeFactoryScript.GOLD, 2, 18, 16
 		)
 	)
 	split.add_child(left)
@@ -169,7 +308,7 @@ func _build() -> void:
 	right.add_theme_stylebox_override(
 		"panel",
 		ThemeFactoryScript.panel_style(
-			Color(ThemeFactoryScript.BG, 0.78), ThemeFactoryScript.NEON_CYAN, 2, 18, 16
+			Color(ThemeFactoryScript.BG, 0.60), ThemeFactoryScript.NEON_CYAN, 2, 18, 16
 		)
 	)
 	split.add_child(right)
@@ -217,6 +356,26 @@ func _build_left(panel: PanelContainer) -> void:
 	root.add_child(subtitle)
 
 	# Three large animated vector stars.
+	# Giant stamped rank (S / A / B / C / D).
+	var rank_row := HBoxContainer.new()
+	rank_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	rank_row.add_theme_constant_override("separation", 10)
+	root.add_child(rank_row)
+	var rank_caption := ThemeFactoryScript.make_label("RANGO", 13,
+		ThemeFactoryScript.MUTED)
+	rank_caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	rank_row.add_child(rank_caption)
+	_rank_label = ThemeFactoryScript.make_label(_rank_value, 86,
+		_rank_color(_rank_value))
+	_rank_label.name = "RankLabel"
+	_rank_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_rank_label.custom_minimum_size = Vector2(120, 96)
+	_rank_label.add_theme_constant_override("outline_size", 16)
+	_rank_label.add_theme_color_override(
+		"font_outline_color", Color(ThemeFactoryScript.BG, 0.95)
+	)
+	rank_row.add_child(_rank_label)
+
 	var stars_row := HBoxContainer.new()
 	stars_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	stars_row.add_theme_constant_override("separation", 22)
@@ -283,6 +442,129 @@ func _build_left(panel: PanelContainer) -> void:
 	_add_row(hits_box, "Crowd Meter", "%d%%" % int(round(float(_result.get("crowd", 0.0)))),
 		ThemeFactoryScript.TEXT)
 
+	# Animated accuracy bars: PERFECT / GOOD / SUSTAIN BONUS / MAX COMBO.
+	var precision_panel := PanelContainer.new()
+	precision_panel.add_theme_stylebox_override(
+		"panel",
+		ThemeFactoryScript.panel_style(
+			ThemeFactoryScript.CARD, Color(ThemeFactoryScript.GOLD, 0.40),
+			1, 12, 10
+		)
+	)
+	root.add_child(precision_panel)
+	var precision_box := VBoxContainer.new()
+	precision_box.add_theme_constant_override("separation", 3)
+	precision_panel.add_child(precision_box)
+	precision_box.add_child(ThemeFactoryScript.make_label(
+		"PRECISIÓN ANIMADA", 10, ThemeFactoryScript.MUTED
+	))
+	_precision_bars.clear()
+	_precision_targets.clear()
+	for entry: Dictionary in _precision_entries():
+		var key := str(entry.get("key", ""))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		precision_box.add_child(row)
+		var label := ThemeFactoryScript.make_label(str(entry.get("label", key)), 10,
+			ThemeFactoryScript.MUTED)
+		label.custom_minimum_size = Vector2(104, 0)
+		label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		row.add_child(label)
+		var bar := ThemeFactoryScript.make_progress(
+			entry.get("color", ThemeFactoryScript.GOLD), 10
+		)
+		bar.max_value = 100.0
+		bar.value = 0.0
+		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(bar)
+		_precision_bars[key] = bar
+		_precision_targets[key] = float(entry.get("value", 0.0)) * 100.0
+
+
+func _precision_entries() -> Array:
+	var perfect := int(_result.get("perfect", 0))
+	var good := int(_result.get("good", 0))
+	var miss := int(_result.get("miss", 0))
+	var total := maxi(1, perfect + good + miss)
+	var duration := maxf(1.0, float(_result.get("duration", 60.0)))
+	var ticks := int(_result.get("sustainTicks", 0))
+	var sustain_ratio := clampf(
+		float(ticks) / maxf(1.0, duration * 2.5), 0.0, 1.0
+	)
+	return [
+		{"key": "perfect", "label": "PERFECT",
+			"value": float(perfect) / float(total), "color": Color("#00FF66")},
+		{"key": "good", "label": "GOOD",
+			"value": float(good) / float(total), "color": ThemeFactoryScript.AMBER},
+		{"key": "sustain", "label": "SUSTAIN BONUS",
+			"value": sustain_ratio, "color": ThemeFactoryScript.OVERDRIVE_FLAME},
+		{"key": "combo", "label": "MAX COMBO",
+			"value": clampf(float(_result.get("maxCombo", 0)) / float(total), 0.0, 1.0),
+			"color": ThemeFactoryScript.NEON_CYAN},
+	]
+
+
+func _rank_color(rank: String) -> Color:
+	match rank:
+		"S":
+			return ThemeFactoryScript.GOLD
+		"A":
+			return Color("#00FF66")
+		"B":
+			return ThemeFactoryScript.NEON_CYAN
+		"C":
+			return ThemeFactoryScript.AMBER
+	return ThemeFactoryScript.DANGER
+
+
+func _animate_rank() -> void:
+	if _rank_label == null:
+		return
+	_rank_label.pivot_offset = _rank_label.size * 0.5
+	_rank_label.scale = Vector2(2.6, 2.6)
+	_rank_label.rotation = deg_to_rad(-14.0)
+	_rank_label.modulate.a = 0.0
+	var tween := create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(_rank_label, "scale", Vector2.ONE, 0.42) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.tween_property(_rank_label, "rotation", 0.0, 0.42) \
+		.set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+	tween.tween_property(_rank_label, "modulate:a", 1.0, 0.18)
+	tween.set_parallel(false)
+	tween.tween_callback(_spawn_rank_stamp)
+
+
+func _spawn_rank_stamp() -> void:
+	if _rank_label == null:
+		return
+	var parent := _rank_label.get_parent()
+	if parent == null:
+		return
+	var flash := ColorRect.new()
+	flash.color = Color(_rank_color(_rank_value), 0.0)
+	flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(flash)
+	var tween := create_tween()
+	tween.tween_property(flash, "color", Color(_rank_color(_rank_value), 0.35), 0.08)
+	tween.tween_property(flash, "color", Color(_rank_color(_rank_value), 0.0), 0.36)
+	tween.tween_callback(flash.queue_free)
+
+
+func _animate_precision_bars() -> void:
+	for key: Variant in _precision_bars.keys():
+		var bar: ProgressBar = _precision_bars[key]
+		var target := float(_precision_targets.get(key, 0.0))
+		var tween := create_tween()
+		tween.tween_interval(0.25)
+		tween.tween_method(
+			func(value: float) -> void:
+				bar.value = value,
+			0.0, target, 0.85
+		).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
 
 func _build_right(panel: PanelContainer) -> void:
 	var root := VBoxContainer.new()
@@ -325,6 +607,10 @@ func _build_right(panel: PanelContainer) -> void:
 		)
 	)
 	root.add_child(unlock_card)
+	if not _new_pieces().is_empty():
+		var glow := create_tween().set_loops()
+		glow.tween_property(unlock_card, "modulate", Color(1.18, 1.10, 0.65, 1.0), 0.6)
+		glow.tween_property(unlock_card, "modulate", Color(1.0, 1.0, 1.0, 1.0), 0.6)
 	var unlock_box := VBoxContainer.new()
 	unlock_box.add_theme_constant_override("separation", 4)
 	unlock_card.add_child(unlock_box)
@@ -562,6 +848,17 @@ func _spawn_star_impact(star: Control) -> void:
 	var parent := star.get_parent()
 	if parent == null:
 		return
+	# Vector shockwave ring under the star.
+	var wave: Control = ShockwaveScript.new()
+	wave.color = ThemeFactoryScript.GOLD
+	wave.max_radius = 92.0
+	wave.position = star.position + star.size * 0.5 - Vector2(92, 92)
+	wave.size = Vector2(184, 184)
+	wave.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(wave)
+	wave.play(0.62)
+	_shockwave_spawned += 1
+
 	var particles := CPUParticles2D.new()
 	particles.amount = 22
 	particles.lifetime = 0.55
@@ -602,6 +899,37 @@ func _impact_texture() -> Texture2D:
 	texture.fill_to = Vector2(1.0, 0.5)
 	_spark_texture = texture
 	return _spark_texture
+
+
+# ---------------------------------------------------------------------------
+# Keyboard shortcuts
+# ---------------------------------------------------------------------------
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not event is InputEventKey:
+		return
+	var key := event as InputEventKey
+	if not key.pressed or key.echo:
+		return
+	if _unlock_modal != null and _unlock_modal.visible:
+		if key.physical_keycode in [KEY_ENTER, KEY_SPACE, KEY_ESCAPE, KEY_R]:
+			close_unlock_modal()
+			get_viewport().set_input_as_handled()
+		return
+	match key.physical_keycode:
+		KEY_R, KEY_ENTER, KEY_SPACE:
+			press_play_again()
+		KEY_L:
+			press_setlist()
+		KEY_H:
+			press_hangar()
+		KEY_T:
+			press_store()
+		KEY_C:
+			trigger_share()
+		_:
+			return
+	get_viewport().set_input_as_handled()
 
 
 # ---------------------------------------------------------------------------

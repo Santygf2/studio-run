@@ -1,0 +1,434 @@
+{
+ "format": "studio-run-beatmap-v3",
+ "songId": "through_the_fire",
+ "title": "Through the Fire and Flames",
+ "artist": "DragonForce",
+ "mode": "short",
+ "difficulty": "easy",
+ "bpm": 200.0,
+ "duration": 65.0,
+ "loopDuration": 65.0,
+ "fullSong": true,
+ "warmupSeconds": 18.0,
+ "warmupMinDensity": 0.35,
+ "noChordsBefore": 12.0,
+ "laneBands": [
+  "graves",
+  "medios-graves",
+  "medios-agudos",
+  "agudos"
+ ],
+ "noteCount": 82,
+ "notes": [
+  {
+   "time": 0.58,
+   "lane": 0,
+   "duration": 0.627
+  },
+  {
+   "time": 1.324,
+   "lane": 0,
+   "duration": 2.485
+  },
+  {
+   "time": 4.923,
+   "lane": 1,
+   "duration": 2.485
+  },
+  {
+   "time": 6.118,
+   "lane": 3,
+   "duration": 1.985
+  },
+  {
+   "time": 7.616,
+   "lane": 1,
+   "duration": 1.091
+  },
+  {
+   "time": 8.22,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 8.824,
+   "lane": 1,
+   "duration": 0.639
+  },
+  {
+   "time": 9.578,
+   "lane": 1,
+   "duration": 1.37
+  },
+  {
+   "time": 10.019,
+   "lane": 3,
+   "duration": 2.485
+  },
+  {
+   "time": 10.623,
+   "lane": 0,
+   "duration": 2.485
+  },
+  {
+   "time": 11.064,
+   "lane": 1,
+   "duration": 2.438
+  },
+  {
+   "time": 13.619,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 14.06,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 15.128,
+   "lane": 0,
+   "duration": 2.485
+  },
+  {
+   "time": 15.708,
+   "lane": 2,
+   "duration": 1.846
+  },
+  {
+   "time": 16.614,
+   "lane": 3,
+   "duration": 0.499
+  },
+  {
+   "time": 17.229,
+   "lane": 3,
+   "duration": 1.672
+  },
+  {
+   "time": 17.67,
+   "lane": 2,
+   "duration": 2.485
+  },
+  {
+   "time": 18.123,
+   "lane": 0,
+   "duration": 1.393
+  },
+  {
+   "time": 18.564,
+   "lane": 1,
+   "duration": 2.299
+  },
+  {
+   "time": 19.017,
+   "lane": 3,
+   "duration": 1.091
+  },
+  {
+   "time": 19.632,
+   "lane": 0,
+   "duration": 2.485
+  },
+  {
+   "time": 20.225,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 20.979,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 21.722,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 22.175,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 22.93,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 23.661,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 24.532,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 25.159,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 25.925,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 26.517,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 27.423,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 28.92,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 29.524,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 30.116,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 31.022,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 31.626,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 32.067,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 32.52,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 33.263,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 33.866,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 34.47,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 34.888,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 35.341,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 35.968,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 36.571,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 37.164,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 38.069,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 38.522,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 39.114,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 39.718,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 40.461,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 41.355,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 42.121,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 42.562,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 43.328,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 43.921,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 44.513,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 45.72,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 46.301,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 46.904,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 48.263,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 49.331,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 49.76,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 50.968,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 51.862,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 52.767,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 53.522,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 54.265,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 54.857,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 56.657,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 57.864,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 58.619,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 59.513,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 60.418,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 61.092,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 61.626,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 62.079,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 62.659,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 63.716,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 64.319,
+   "lane": 0,
+   "duration": 0.0
+  }
+ ]
+}

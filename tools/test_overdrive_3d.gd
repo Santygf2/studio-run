@@ -5,7 +5,7 @@ extends SceneTree
 ## Exit code 0 = all checks passed, 1 = failures.
 ##
 ## Focused on the 3D/audio jump: Stage3D scene graph, HDR glow + fog, guitar
-## showcase, GPU particles, live spectrum, single 65 s master contract,
+## showcase, GPU particles, live spectrum, full/short master contract,
 ## vector-only stars and the untouched Replay/WebBridge contracts. The full
 ## gameplay flow lives in tools/test_guitar_flash.gd.
 
@@ -21,6 +21,7 @@ const REAL_SONG_IDS := [
 	"hotel_california", "master_of_puppets", "through_the_fire",
 ]
 const DIFFICULTIES := ["easy", "normal", "hard", "expert"]
+const MODES := ["full", "short"]
 
 var _checks := 0
 var _failures: Array[String] = []
@@ -49,7 +50,7 @@ func _run() -> void:
 # ---------------------------------------------------------------------------
 
 func _test_project_and_data() -> void:
-	print("\n[project] renderer, viewport, six real songs, 24 beatmaps")
+	print("\n[project] renderer, viewport, six real songs, 48 beatmaps")
 	_eq(str(ProjectSettings.get_setting("application/config/name")),
 		"Studio Run: Overdrive 3D", "Overdrive 3D project name")
 	_eq(int(ProjectSettings.get_setting("display/window/size/viewport_width")), 1280,
@@ -60,6 +61,23 @@ func _test_project_and_data() -> void:
 		"canvas_items", "canvas_items stretch")
 	_eq(str(ProjectSettings.get_setting("rendering/renderer/rendering_method")),
 		"gl_compatibility", "gl_compatibility / WebGL2 renderer")
+	# Two-handed lane keys + P/Escape pause.
+	var expected_keys := [KEY_A, KEY_S, KEY_J, KEY_K]
+	for lane in range(4):
+		var events := InputMap.action_get_events("lane_%d" % lane)
+		_check(not events.is_empty(), "lane_%d action exists" % lane)
+		if not events.is_empty():
+			_eq(int((events[0] as InputEventKey).physical_keycode),
+				int(expected_keys[lane]), "lane_%d is %s" % [
+					lane, ["A", "S", "J", "K"][lane],
+				])
+	_check(InputMap.has_action("pause_game"), "pause_game action exists")
+	var pause_has_p := false
+	for event: Variant in InputMap.action_get_events("pause_game"):
+		if event is InputEventKey \
+				and int((event as InputEventKey).physical_keycode) == int(KEY_P):
+			pause_has_p = true
+	_check(pause_has_p, "P pauses / resumes the run")
 
 	var songs: Variant = _read_json(SONGS_PATH)
 	_check(songs is Array, "songs.json is an array")
@@ -72,12 +90,21 @@ func _test_project_and_data() -> void:
 			var song_id := str(song.get("songId", ""))
 			_check(REAL_SONG_IDS.has(song_id), "%s is a real song" % song_id)
 			_check(float(song.get("bpm", 0.0)) > 60.0, "%s has detected BPM" % song_id)
-			_approx(float(song.get("duration", 0.0)), 65.0, 0.001,
-				"%s is 65 s" % song_id)
-			for difficulty: String in DIFFICULTIES:
-				_check(FileAccess.file_exists(
-					"res://data/beatmaps/%s_%s.json" % [song_id, difficulty]),
-					"%s_%s beatmap exists" % [song_id, difficulty])
+			_check(float(song.get("fullDuration", 0.0)) > 30.0
+				and float(song.get("fullDuration", 0.0)) <= 300.05,
+				"%s full master is <= 300 s" % song_id)
+			_check(float(song.get("shortDuration", 0.0)) > 30.0
+				and float(song.get("shortDuration", 0.0)) <= 65.5,
+				"%s short master is ~65 s" % song_id)
+			for mode: String in MODES:
+				for difficulty: String in DIFFICULTIES:
+					_check(FileAccess.file_exists(
+						"res://data/beatmaps/%s_%s_%s.json" % [
+							song_id, mode, difficulty,
+						]),
+						"%s_%s_%s beatmap exists" % [
+							song_id, mode, difficulty,
+						])
 
 	var pieces: Variant = _read_json(PIECES_PATH)
 	if pieces is Array:
@@ -134,9 +161,17 @@ func _test_stage3d() -> void:
 	_check(stage.is_built(), "stage builds")
 	_check(stage.has_camera(), "Camera3D exists")
 	_eq(stage.get_receptor_count(), 4, "four receptors")
+	for lane in range(4):
+		_eq(stage.get_receptor_key_label(lane), ["A", "S", "J", "K"][lane],
+			"receptor %d shows its A/S/J/K plate" % lane)
+	_eq(stage.get_receptor_label_count(), 4, "four chrome key plates")
+	_eq(stage.get_receptor_core_count(), 4, "four neon receptor cores")
+	_check(stage.get_sustain_fx_count() >= 8, "held sustains own spark jets + arcs")
 	_check(stage.get_note_pool_size() >= 32, "3D note pool exists")
 	_check(stage.get_amp_cone_count() >= 12, "amp cones exist")
 	_check(stage.get_laser_count() >= 4, "lasers exist")
+	_check(stage.get_spotlight_count() >= 4, "volumetric spotlights exist")
+	_check(stage.get_showcase_ray_count() >= 4, "holographic pedestal rays exist")
 	_eq(stage.get_receptor_pillar_count(), 4, "light pillars exist")
 	_check(stage.get_showcase_node() != null, "guitar showcase exists")
 	_check(stage.get_showcase_piece_id() == str(piece.get("id", "")),
@@ -173,8 +208,32 @@ func _test_stage3d() -> void:
 	stage.trigger_hit(0, "CHORD")
 	stage.trigger_hit(1, "PERFECT")
 	stage.set_overdrive(false)
+	stage.set_sustain_lane(2, true)
+	_check(stage.is_sustain_lane_active(2), "held sustain activates lane FX")
+	stage.set_sustain_lane(2, false)
 	stage.set_menu_mode(true)
 	_check(stage.is_menu_mode(), "Hangar menu mode")
+	var camera_before: Vector3 = stage.get_camera().position
+	stage.update_state(0.4, {
+		"run_time": 0.0,
+		"spectrum": [0.2, 0.1, 0.1, 0.05],
+		"spectrum_energy": 0.1,
+	})
+	_check(camera_before.distance_to(stage.get_camera().position) > 0.01,
+		"menu camera orbits the concert set")
+	stage.set_celebration(3)
+	_check(stage.is_celebration_active(), "PostRun celebration mode")
+	_eq(stage.get_celebration_stars(), 3, "PostRun celebration stars")
+	_check(stage.get_celebration_emitter_count() >= 2,
+		"golden fireworks emitters mounted")
+	if environment != null:
+		_check(environment.background_color == Color("#1A1204"),
+			"starred celebration arena is gold")
+	stage.set_celebration(0)
+	if environment != null:
+		_check(environment.background_color == Color("#04081A"),
+			"failed run celebration arena is cold blue")
+	stage.set_celebration(-1)
 	stage.set_menu_mode(false)
 	stage.queue_free()
 	await process_frame
@@ -185,21 +244,31 @@ func _test_stage3d() -> void:
 # ---------------------------------------------------------------------------
 
 func _test_audio_contract() -> void:
-	print("\n[audio] single 65 s master · playback type · overdrive · spectrum")
+	print("\n[audio] full/short masters · playback type · overdrive · spectrum")
 	var audio: Variant = root.get_node_or_null("AudioDirector")
 	if audio == null:
 		audio = AudioDirectorScript.new()
 		audio.name = "AudioDirectorTest"
 		root.add_child(audio)
+	var full_duration := 65.0
+	var short_duration := 65.0
+	var songs: Variant = _read_json(SONGS_PATH)
+	if songs is Array:
+		for item: Variant in songs:
+			if item is Dictionary and str((item as Dictionary).get("songId", "")) == SONG_ID:
+				full_duration = float((item as Dictionary).get("fullDuration", 65.0))
+				short_duration = float((item as Dictionary).get("shortDuration", 65.0))
 	_check(audio.has_method("start_song"), "AudioDirector.start_song exists")
 	var started: bool = audio.start_song(SONG_ID)
-	_check(started, "real song starts")
+	_check(started, "real full song starts")
 	if not started:
 		return
 	_check(audio.is_track_running(), "track is running")
 	_eq(str(audio.get_song_id()), SONG_ID, "song id")
 	_check(audio.is_single_track(), "single-master mode")
-	_approx(float(audio.get_song_duration()), 65.0, 0.05, "65 s duration")
+	_eq(str(audio.get_song_mode()), "full", "full mode is the default")
+	_approx(float(audio.get_song_duration()), full_duration, 0.05,
+		"full duration")
 	var backing: AudioStreamPlayer = audio.get_backing_player() as AudioStreamPlayer
 	_check(backing != null, "backing player exists")
 	if backing != null:
@@ -222,6 +291,10 @@ func _test_audio_contract() -> void:
 	if backing != null:
 		_approx(backing.volume_db, 2.5, 0.06, "master gets the boost")
 	audio.set_overdrive(false)
+	_check(audio.start_song(SONG_ID, "short"), "short master starts")
+	_eq(str(audio.get_song_mode()), "short", "short mode selected")
+	_approx(float(audio.get_song_duration()), short_duration, 0.05,
+		"short duration")
 	audio.stop_all()
 	_check(not audio.is_track_running(), "stop_all stops the master")
 

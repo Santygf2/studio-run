@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
-"""Studio Run: Overdrive 3D — real-song pipeline.
+"""Studio Run: Overdrive 3D — real-song pipeline (full + short modes).
 
-Reads the six MP3 masters in ``raw_songs/``, keeps the most energetic 65 s
-window of each one, applies the requested fades, exports 44.1 kHz stereo
-Vorbis and generates four real onset-based beatmaps per song.
+Reads the six MP3 masters in ``raw_songs/`` and produces, for every song:
 
-The analysis is driven by ffmpeg (decoding) + numpy (STFT), so it does not
-depend on any proprietary library.  Run it from the project root:
+* ``<songId>_full.ogg``  — the complete song from its real beginning (leading
+  silence is trimmed only when it exceeds 7 s, leaving 2.5 s of breathing room
+  before the first riff), capped at 300 s with a 2 s fade-out.
+* ``<songId>_short.ogg`` — the most energetic 65 s window, with fades.
+
+It also generates four onset-based beatmaps per mode
+(``<songId>_<mode>_<difficulty>.json``) with:
+
+* a progressive warm-up: 35 % -> 100 % note density over the first 18 s and no
+  double chords before 12 s, so every difficulty eases the player in;
+* real sustains (``duration >= 0.45 s``) on 20-30 % of the notes.
+
+The analysis only needs ffmpeg (decoding) + numpy (STFT). Run from the project
+root:
 
     python tools/build_real_songs.py
 
@@ -17,13 +27,14 @@ Environment:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
-import wave
 from pathlib import Path
 
 try:
@@ -41,11 +52,26 @@ WEB_AUDIO_DIR = (
 )
 
 SAMPLE_RATE = 44100
-SEGMENT_SECONDS = 65.0
-FADE_IN = 0.5
-FADE_OUT = 1.5
 FPS = SAMPLE_RATE / 512.0
+FULL_MAX_SECONDS = 300.0
+SHORT_SECONDS = 65.0
+FULL_FADE_IN = 0.5
+FULL_FADE_OUT = 2.0
+SHORT_FADE_IN = 0.5
+SHORT_FADE_OUT = 1.5
+SILENCE_LIMIT_SECONDS = 7.0
+SILENCE_LEAD_SECONDS = 2.5
+OGG_QUALITY = 3
+MODES = ["full", "short"]
+DEFAULT_MODE = "full"
 DIFFICULTIES = ["easy", "normal", "hard", "expert"]
+
+# Progressive intro shared by every difficulty.
+WARMUP_SECONDS = 18.0
+WARMUP_MIN_DENSITY = 0.35
+WARMUP_NO_CHORDS_SECONDS = 12.0
+SUSTAIN_MIN_SECONDS = 0.45
+SUSTAIN_MIN_RATIO = 0.20
 
 # Real-song catalog.  ``reward`` points at one of the 12 electric guitars in
 # data/pieces.json; every guitar is collectible through normal play.
@@ -138,17 +164,17 @@ LANE_BANDS = [
 ]
 BAND_NAMES = ["graves", "medios-graves", "medios-agudos", "agudos"]
 
+# ``floor``/``cap`` are calibrated for a 65 s segment and scaled by duration.
+# ``sustain`` is the deterministic share of notes that try to ring.
 DIFFICULTY_RULES = {
-    # keep_ratio: fraction of detected onsets kept, gap: minimum seconds between
-    # notes, target floor and cap, chord_ratio, sustain_ratio.
     "easy": {"keep": 0.34, "gap": 0.38, "floor": 90, "cap": 220,
-             "chord": 0.0, "sustain": 0.18},
+             "chord": 0.0, "sustain": 0.22},
     "normal": {"keep": 0.56, "gap": 0.235, "floor": 190, "cap": 380,
-               "chord": 0.03, "sustain": 0.26},
+               "chord": 0.03, "sustain": 0.24},
     "hard": {"keep": 0.78, "gap": 0.148, "floor": 330, "cap": 650,
-             "chord": 0.10, "sustain": 0.32},
+             "chord": 0.10, "sustain": 0.26},
     "expert": {"keep": 0.97, "gap": 0.098, "floor": 480, "cap": 900,
-               "chord": 0.16, "sustain": 0.28},
+               "chord": 0.16, "sustain": 0.25},
 }
 
 
@@ -176,10 +202,11 @@ def find_ffmpeg() -> str:
 
 
 FFMPEG = find_ffmpeg()
+_DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
 
 
 def ffmpeg_decode(path: Path, start: float = 0.0, duration: float = 0.0,
-                  af: str | None = None, channels: int = 1) -> np.ndarray:
+                  channels: int = 1) -> np.ndarray:
     """Decode a slice to float32 mono PCM through ffmpeg."""
     cmd = [FFMPEG, "-v", "error"]
     if start > 0.0:
@@ -187,8 +214,6 @@ def ffmpeg_decode(path: Path, start: float = 0.0, duration: float = 0.0,
     cmd += ["-i", str(path)]
     if duration > 0.0:
         cmd += ["-t", f"{duration:.3f}"]
-    if af:
-        cmd += ["-af", af]
     cmd += ["-ac", str(channels), "-ar", str(SAMPLE_RATE), "-f", "f32le", "-"]
     proc = subprocess.run(cmd, capture_output=True)
     if proc.returncode != 0:
@@ -199,21 +224,38 @@ def ffmpeg_decode(path: Path, start: float = 0.0, duration: float = 0.0,
     return np.frombuffer(proc.stdout, dtype="<f4").copy()
 
 
-def fade_filter() -> str:
+def probe_duration(path: Path) -> float:
+    """Read the container duration from ffmpeg's banner (no full decode)."""
+    proc = subprocess.run(
+        [FFMPEG, "-hide_banner", "-i", str(path)],
+        capture_output=True, text=True, errors="replace",
+    )
+    match = _DURATION_RE.search(proc.stderr or "")
+    if match is None:
+        raise RuntimeError(f"cannot probe duration of {path.name}")
+    hours, minutes, seconds = match.groups()
+    return int(hours) * 3600.0 + int(minutes) * 60.0 + float(seconds)
+
+
+def fade_filter(duration: float, fade_in: float, fade_out: float) -> str:
+    fade_in = max(0.0, min(fade_in, duration))
+    fade_out = max(0.0, min(fade_out, max(0.0, duration - fade_in)))
+    out_start = max(0.0, duration - fade_out)
     return (
-        f"afade=t=in:st=0:d={FADE_IN},"
-        f"afade=t=out:st={SEGMENT_SECONDS - FADE_OUT:.3f}:d={FADE_OUT}"
+        f"afade=t=in:st=0:d={fade_in:.3f},"
+        f"afade=t=out:st={out_start:.3f}:d={fade_out:.3f}"
     )
 
 
-def export_ogg(source: Path, start: float, out_path: Path, quality: int) -> None:
+def export_ogg(source: Path, start: float, duration: float, out_path: Path,
+               fade_in: float, fade_out: float) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
         FFMPEG, "-v", "error", "-y",
         "-ss", f"{start:.3f}", "-i", str(source),
-        "-t", f"{SEGMENT_SECONDS:.3f}",
-        "-af", fade_filter(),
-        "-c:a", "vorbis", "-strict", "-2", "-q:a", str(quality),
+        "-t", f"{duration:.3f}",
+        "-af", fade_filter(duration, fade_in, fade_out),
+        "-c:a", "vorbis", "-strict", "-2", "-q:a", str(OGG_QUALITY),
         "-ar", str(SAMPLE_RATE), "-ac", "2",
         str(out_path),
     ]
@@ -225,33 +267,54 @@ def export_ogg(source: Path, start: float, out_path: Path, quality: int) -> None
         )
 
 
-def ogg_duration(path: Path) -> float:
-    pcm = ffmpeg_decode(path, channels=1)
-    return float(pcm.size) / SAMPLE_RATE
-
-
 # ---------------------------------------------------------------------------
-# Energetic-window selection
+# Intro / window detection
 # ---------------------------------------------------------------------------
 
-def best_window_start(samples: np.ndarray) -> float:
-    """Return the start (seconds) of the most energetic 65 s window."""
+def first_audible_time(samples: np.ndarray) -> float:
+    """Seconds until the first sustained audible frame (0.0 if none)."""
+    if samples.size == 0:
+        return 0.0
+    hop = max(1, int(round(0.02 * SAMPLE_RATE)))
+    usable = (samples.size // hop) * hop
+    if usable == 0:
+        return 0.0
+    blocks = samples[:usable].reshape(-1, hop).astype(np.float64)
+    rms = np.sqrt(np.mean(blocks * blocks, axis=1))
+    if rms.size == 0 or float(rms.max()) <= 1e-6:
+        return 0.0
+    # Relative to the loud body (p95), not the absolute peak: a quiet guitar
+    # intro is music, while a 0.0000 digital-silence lead-in is not.
+    threshold = max(1e-4, float(np.percentile(rms, 95)) * 0.01)
+    # Require five consecutive audible frames (~100 ms) to skip single clicks.
+    run = 0
+    for index, value in enumerate(rms):
+        if value >= threshold:
+            run += 1
+            if run >= 5:
+                return max(0.0, float(index - run + 1) * hop / SAMPLE_RATE)
+        else:
+            run = 0
+    return 0.0
+
+
+def best_window_start(samples: np.ndarray, seconds: float) -> float:
+    """Return the start (seconds) of the most energetic ``seconds`` window."""
     total = samples.size / SAMPLE_RATE
-    if total <= SEGMENT_SECONDS + 1.0:
+    if total <= seconds + 1.0:
         return 0.0
     hop = 22050  # 0.5 s envelope
     usable = (samples.size // hop) * hop
     blocks = samples[:usable].reshape(-1, hop).astype(np.float64)
     energy = np.sqrt(np.mean(blocks * blocks, axis=1))
-    win = int(round(SEGMENT_SECONDS / (hop / SAMPLE_RATE)))
+    win = max(1, int(round(seconds / (hop / SAMPLE_RATE))))
     kernel = np.ones(win, dtype=np.float64)
     rolling = np.convolve(energy, kernel, mode="valid")
-    # Slight preference for a window that does not hug the very end.
     if rolling.size == 0:
         return 0.0
     best = float(np.argmax(rolling))
     start = best * (hop / SAMPLE_RATE)
-    return max(0.0, min(start, total - SEGMENT_SECONDS - 0.05))
+    return max(0.0, min(start, total - seconds - 0.05))
 
 
 # ---------------------------------------------------------------------------
@@ -268,20 +331,27 @@ def moving_average(values: np.ndarray, width: int) -> np.ndarray:
 
 
 def stft_bands(samples: np.ndarray):
+    """Chunked STFT so a 300 s master never allocates a giant frame matrix."""
     n_fft, hop = 2048, 512
     count = 1 + max(0, (samples.size - n_fft) // hop)
     if count < 4:
         raise RuntimeError("audio segment too short for analysis")
-    frames = np.empty((count, n_fft), dtype=np.float32)
-    for index in range(count):
-        frames[index] = samples[index * hop:index * hop + n_fft]
-    window = np.hanning(n_fft).astype(np.float32)
-    spectrum = np.abs(np.fft.rfft(frames * window, axis=1)).astype(np.float32)
     freqs = np.fft.rfftfreq(n_fft, 1.0 / SAMPLE_RATE)
-    band_power = np.empty((len(LANE_BANDS), count), dtype=np.float64)
-    for band_index, (low, high) in enumerate(LANE_BANDS):
-        mask = (freqs >= low) & (freqs < high)
-        band_power[band_index] = spectrum[:, mask].sum(axis=1)
+    masks = [(freqs >= low) & (freqs < high) for low, high in LANE_BANDS]
+    band_power = np.zeros((len(LANE_BANDS), count), dtype=np.float64)
+    window = np.hanning(n_fft).astype(np.float32)
+    offsets = np.arange(n_fft, dtype=np.int64)
+    chunk = 512
+    start = 0
+    while start < count:
+        end = min(count, start + chunk)
+        frame_starts = np.arange(start, end, dtype=np.int64)[:, None] * hop
+        frames = samples[frame_starts + offsets[None, :]]
+        spectrum = np.abs(np.fft.rfft(frames * window, axis=1))
+        for band_index, mask in enumerate(masks):
+            band_power[band_index, start:end] = spectrum[:, mask].sum(axis=1)
+        start = end
+
     log_energy = np.log1p(band_power)
     # Positive spectral flux (onset strength) per band.
     flux = np.zeros_like(log_energy)
@@ -297,7 +367,7 @@ def stft_bands(samples: np.ndarray):
 
 
 def detect_peaks(envelope: np.ndarray, min_gap: float, keep_ratio: float):
-    """Adaptive local maxima with non-maximum suppression.
+    """Adaptive local maxima with a fast occupancy-grid non-max suppression.
 
     Returns candidates sorted by time: ``[(time, strength, frame), ...]``.
     """
@@ -322,23 +392,43 @@ def detect_peaks(envelope: np.ndarray, min_gap: float, keep_ratio: float):
         picks.append((index / FPS, strength, index))
     if not picks:
         return []
-    strengths = np.array([p[1] for p in picks])
+    strengths = np.array([pick[1] for pick in picks])
     cut = float(np.percentile(strengths, max(0.0, (1.0 - keep_ratio) * 100.0)))
-    picks = [p for p in picks if p[1] >= cut]
-    # NMS: strongest first, enforce the difficulty gap.
+    picks = [pick for pick in picks if pick[1] >= cut]
+
+    gap_frames = max(1, int(round(min_gap * FPS)))
+    occupied = np.zeros(envelope.size, dtype=bool)
     chosen = []
     for candidate in sorted(picks, key=lambda item: item[1], reverse=True):
-        if all(abs(candidate[0] - other[0]) >= min_gap for other in chosen):
-            chosen.append(candidate)
+        index = candidate[2]
+        if occupied[index]:
+            continue
+        chosen.append(candidate)
+        low = max(0, index - gap_frames)
+        high = min(envelope.size, index + gap_frames + 1)
+        occupied[low:high] = True
     chosen.sort(key=lambda item: item[0])
     return chosen
+
+
+def limit_candidates(candidates: list, cap: int) -> list:
+    """Uniformly thin a chart instead of cutting off the end of the song."""
+    if cap <= 0 or len(candidates) <= cap:
+        return candidates
+    step = len(candidates) / float(cap)
+    return [candidates[int(index * step)] for index in range(cap)]
 
 
 def detect_bpm(global_flux: np.ndarray, hint: float) -> float:
     signal = global_flux - float(global_flux.mean())
     if signal.size < 32:
         return hint
-    corr = np.correlate(signal, signal, mode="full")[signal.size - 1:]
+    # FFT autocorrelation: fast even for a 5-minute master.
+    size = 1
+    while size < signal.size * 2:
+        size <<= 1
+    spectrum = np.fft.rfft(signal, size)
+    corr = np.fft.irfft(spectrum * np.conjugate(spectrum), size)[:signal.size]
     lo = max(2, int(round(60.0 * FPS / 200.0)))
     hi = min(corr.size - 2, int(round(60.0 * FPS / 65.0)))
     if hi <= lo:
@@ -361,7 +451,7 @@ def sustain_length(log_energy: np.ndarray, band: int, frame: int,
                    limit: float) -> float:
     """Estimate how long a real sustain rings in this band."""
     start_energy = float(log_energy[band, frame])
-    if start_energy <= 1e-6:
+    if start_energy <= 1e-6 or limit < SUSTAIN_MIN_SECONDS:
         return 0.0
     max_frames = int(min(2.5, limit) * FPS)
     last_strong = frame
@@ -375,20 +465,197 @@ def sustain_length(log_energy: np.ndarray, band: int, frame: int,
         elif step / FPS > 0.35:
             break
     duration = (last_strong - frame) / FPS
-    if duration < 0.5:
+    if duration < SUSTAIN_MIN_SECONDS:
         return 0.0
-    return round(min(duration, 2.5), 3)
+    return float(min(duration, 2.5, limit))
 
 
-def build_beatmap(log_energy, normalised_flux, global_flux,
-                  candidates, difficulty: str, song: dict) -> dict:
+# ---------------------------------------------------------------------------
+# Beatmap construction
+# ---------------------------------------------------------------------------
+
+def unit_hash(*parts) -> float:
+    payload = "|".join(str(part) for part in parts).encode("utf-8")
+    digest = hashlib.blake2b(payload, digest_size=8).digest()
+    return int.from_bytes(digest, "little") / 18446744073709551616.0
+
+
+def warmup_density(time_value: float) -> float:
+    if time_value >= WARMUP_SECONDS:
+        return 1.0
+    ratio = max(0.0, time_value) / WARMUP_SECONDS
+    return WARMUP_MIN_DENSITY + (1.0 - WARMUP_MIN_DENSITY) * ratio
+
+
+def apply_warmup(notes: list, song: dict, mode: str, difficulty: str) -> list:
+    """Thin the first 18 s with a 35 % -> 100 % density ramp."""
+    kept = []
+    for note in notes:
+        time_value = float(note["time"])
+        if time_value < WARMUP_SECONDS:
+            chance = warmup_density(time_value)
+            roll = unit_hash(
+                song["songId"], mode, difficulty, "warmup",
+                f"{time_value:.3f}", int(note["lane"]),
+            )
+            if roll >= chance:
+                continue
+        kept.append(note)
+    return kept
+
+
+def add_chords(notes: list, normalised_flux: np.ndarray,
+               global_flux: np.ndarray, ratio: float, song: dict,
+               mode: str, difficulty: str) -> list:
+    """Add double chords only after the warm-up window (t >= 12 s)."""
+    if ratio <= 0.0 or not notes:
+        return notes
+    eligible = [
+        index for index, note in enumerate(notes)
+        if float(note["time"]) >= WARMUP_NO_CHORDS_SECONDS
+    ]
+    if not eligible:
+        return notes
+    ranked = sorted(
+        eligible,
+        key=lambda index: float(global_flux[
+            max(0, min(global_flux.size - 1,
+                       int(round(float(notes[index]["time"]) * FPS))))
+        ]),
+        reverse=True,
+    )
+    wanted = max(1, int(round(len(notes) * ratio)))
+    existing = {
+        (round(float(note["time"]), 3), int(note["lane"])) for note in notes
+    }
+    added = 0
+    for index in ranked:
+        if added >= wanted:
+            break
+        note = notes[index]
+        frame = max(0, min(normalised_flux.shape[1] - 1,
+                           int(round(float(note["time"]) * FPS))))
+        scores = normalised_flux[:, frame].copy()
+        scores[int(note["lane"])] = -1.0
+        second = int(np.argmax(scores))
+        key = (round(float(note["time"]), 3), second)
+        if key in existing:
+            continue
+        notes.append({
+            "time": round(float(note["time"]), 3),
+            "lane": second,
+            "duration": 0.0,
+        })
+        existing.add(key)
+        added += 1
+    return notes
+
+
+def assign_sustains(notes: list, log_energy: np.ndarray, rules: dict,
+                    song: dict, mode: str, difficulty: str,
+                    duration: float) -> list:
+    """Give 20-30 % of the notes a real ``duration >= 0.45 s`` sustain."""
+    notes.sort(key=lambda item: (float(item["time"]), int(item["lane"])))
+    count = len(notes)
+    if count == 0:
+        return notes
+
+    # Next note on the same lane, so a sustain never swallows the next hit.
+    next_same = [float("inf")] * count
+    next_by_lane = [float("inf")] * 4
+    for index in range(count - 1, -1, -1):
+        lane = int(notes[index]["lane"])
+        next_same[index] = next_by_lane[lane]
+        next_by_lane[lane] = float(notes[index]["time"])
+
+    target_ratio = float(rules["sustain"])
+    target_share = max(SUSTAIN_MIN_RATIO, min(target_ratio, 0.28))
+    target_count = int(math.ceil(count * target_share))
+
+    def room(index: int) -> float:
+        time_value = float(notes[index]["time"])
+        limit = next_same[index] - time_value - 0.10
+        limit = min(limit, duration - time_value - 0.10, 2.5)
+        return max(0.0, limit)
+
+    # 1) Real spectral sustains, chosen deterministically. Most of the quota
+    #    comes from the isolated band actually ringing after the attack.
+    current = 0
+    for index, note in enumerate(notes):
+        if current >= target_count:
+            break
+        time_value = float(note["time"])
+        limit = room(index)
+        if limit < SUSTAIN_MIN_SECONDS:
+            continue
+        roll = unit_hash(
+            song["songId"], mode, difficulty, "sustain",
+            f"{time_value:.3f}", int(note["lane"]),
+        )
+        if roll >= 0.92:
+            continue
+        frame = max(0, min(log_energy.shape[1] - 1,
+                           int(round(time_value * FPS))))
+        detected = sustain_length(log_energy, int(note["lane"]), frame, limit)
+        if detected >= SUSTAIN_MIN_SECONDS:
+            note["duration"] = round(detected, 3)
+            current += 1
+
+    # 2) Top-up only when the musical detection fell below the 20 % floor.
+    current = sum(
+        1 for note in notes if float(note.get("duration", 0.0)) >= SUSTAIN_MIN_SECONDS
+    )
+    needed = int(math.ceil(count * SUSTAIN_MIN_RATIO)) - current
+    if needed > 0:
+        candidates = [
+            index for index, note in enumerate(notes)
+            if float(note.get("duration", 0.0)) < SUSTAIN_MIN_SECONDS
+            and float(note["time"]) >= WARMUP_NO_CHORDS_SECONDS
+            and room(index) >= SUSTAIN_MIN_SECONDS
+        ]
+        if candidates:
+            step = max(1.0, len(candidates) / float(needed))
+            selected = [candidates[int(index * step)]
+                        for index in range(min(needed, len(candidates)))]
+            for index in selected:
+                notes[index]["duration"] = round(
+                    min(0.6, room(index)), 3
+                )
+    return notes
+
+
+def ensure_chords(notes: list, difficulty: str) -> list:
+    """Hard/expert always expose at least one double chord after the intro."""
+    if difficulty not in ("hard", "expert") or not notes:
+        return notes
+    lanes_at_time: dict[float, set[int]] = {}
+    for note in notes:
+        time_value = round(float(note["time"]), 3)
+        if time_value >= WARMUP_NO_CHORDS_SECONDS:
+            lanes_at_time.setdefault(time_value, set()).add(int(note["lane"]))
+    if any(len(lanes) >= 2 for lanes in lanes_at_time.values()):
+        return notes
+    middle = notes[len(notes) // 2]
+    if float(middle["time"]) < WARMUP_NO_CHORDS_SECONDS:
+        return notes
+    notes.append({
+        "time": float(middle["time"]),
+        "lane": (int(middle["lane"]) + 1) % 4,
+        "duration": 0.0,
+    })
+    notes.sort(key=lambda item: (float(item["time"]), int(item["lane"])))
+    return notes
+
+
+def build_beatmap(log_energy, normalised_flux, global_flux, candidates,
+                  difficulty: str, song: dict, mode: str,
+                  duration: float) -> list:
     rules = DIFFICULTY_RULES[difficulty]
     notes = []
-
     previous_lane = -1
     lane_streak = 0
     for time_value, strength, frame in candidates:
-        if time_value < 0.25 or time_value > SEGMENT_SECONDS - 0.35:
+        if time_value < 0.25 or time_value > duration - 0.35:
             continue
         band_scores = normalised_flux[:, frame]
         lane = int(np.argmax(band_scores))
@@ -404,105 +671,134 @@ def build_beatmap(log_energy, normalised_flux, global_flux,
                     break
             lane_streak = 0
         previous_lane = lane
-
-        note = {
+        notes.append({
             "time": round(float(time_value), 3),
             "lane": lane,
             "duration": 0.0,
-        }
+            "strength": float(strength),
+        })
 
-        # Sustain only when the isolated band truly rings after the attack.
-        if len(notes) > 0:
-            limit = float(time_value) - float(notes[-1]["time"]) - 0.08
-        else:
-            limit = SEGMENT_SECONDS - time_value
-        if rules["sustain"] > 0.0 and strength >= 1.35:
-            if (hash((song["songId"], difficulty, int(time_value * 1000))) & 0xFFFF) / 65535.0 \
-                    < rules["sustain"]:
-                duration = sustain_length(log_energy, lane, frame, limit)
-                if duration >= 0.5:
-                    note["duration"] = duration
-        notes.append(note)
-
-    # Double chords at the highest-energy attacks.
-    chord_ratio = float(rules["chord"])
-    if chord_ratio > 0.0 and notes:
-        ranked = sorted(
-            range(len(notes)),
-            key=lambda idx: float(global_flux[
-                max(0, min(global_flux.size - 1,
-                           int(round(float(notes[idx]["time"]) * FPS))))
-            ]),
-            reverse=True,
-        )
-        wanted = max(1, int(round(len(notes) * chord_ratio)))
-        added = 0
-        for idx in ranked:
-            if added >= wanted:
-                break
-            note = notes[idx]
-            frame = int(round(float(note["time"]) * FPS))
-            frame = max(0, min(normalised_flux.shape[1] - 1, frame))
-            scores = normalised_flux[:, frame].copy()
-            scores[int(note["lane"])] = -1.0
-            second = int(np.argmax(scores))
-            if any(
-                abs(float(other["time"]) - float(note["time"])) < 0.005
-                and int(other["lane"]) == second
-                for other in notes
-            ):
-                continue
-            notes.append({
-                "time": float(note["time"]),
-                "lane": second,
-                "duration": 0.0,
-            })
-            added += 1
-
+    notes = add_chords(
+        notes, normalised_flux, global_flux,
+        float(rules["chord"]), song, mode, difficulty,
+    )
+    notes = apply_warmup(notes, song, mode, difficulty)
+    notes = assign_sustains(
+        notes, log_energy, rules, song, mode, difficulty, duration
+    )
+    notes = ensure_chords(notes, difficulty)
     notes.sort(key=lambda item: (float(item["time"]), int(item["lane"])))
+    for note in notes:
+        note.pop("strength", None)
     return notes
 
 
-def ensure_minimums(notes: list, difficulty: str) -> list:
-    """Guarantee testable sustains and chords without inventing off-beat notes."""
-    if difficulty != "easy":
-        sustains = [n for n in notes if float(n.get("duration", 0.0)) >= 0.5]
-        if len(sustains) < 4:
-            # Promote the strongest spaced notes to short real sustains.
-            last_time = -10.0
-            for note in notes:
-                if float(note["duration"]) >= 0.5:
-                    continue
-                if float(note["time"]) - last_time < 0.9:
-                    continue
-                note["duration"] = 0.6
-                last_time = float(note["time"])
-                sustains.append(note)
-                if len(sustains) >= 4:
-                    break
-    if difficulty in ("hard", "expert"):
-        lanes_at_time = {}
-        for note in notes:
-            lanes_at_time.setdefault(round(float(note["time"]), 3), set()).add(
-                int(note["lane"])
+def star_thresholds(normal_note_count: int) -> list[int]:
+    normal_max = float(normal_note_count) * 120.0 * 4.0
+    return [
+        int(round(normal_max * 0.14)),
+        int(round(normal_max * 0.32)),
+        int(round(normal_max * 0.52)),
+    ]
+
+
+def analyze_segment(source: Path, start: float, duration: float):
+    segment = ffmpeg_decode(source, start=start, duration=duration, channels=1)
+    expected = int(round(duration * SAMPLE_RATE))
+    if segment.size < expected:
+        segment = np.pad(segment, (0, expected - segment.size))
+    else:
+        segment = segment[:expected]
+    log_energy, normalised_flux, global_flux = stft_bands(segment)
+    return log_energy, normalised_flux, global_flux
+
+
+def process_mode(source: Path, song: dict, mode: str, start: float,
+                 duration: float) -> dict:
+    out_path = SONGS_DIR / f"{song['songId']}_{mode}.ogg"
+    fade_out = FULL_FADE_OUT if mode == "full" else SHORT_FADE_OUT
+    fade_in = FULL_FADE_IN if mode == "full" else SHORT_FADE_IN
+    export_ogg(source, start, duration, out_path, fade_in, fade_out)
+    real_duration = probe_duration(out_path)
+
+    log_energy, normalised_flux, global_flux = analyze_segment(
+        source, start, duration
+    )
+    bpm = detect_bpm(global_flux, float(song["bpmHint"]))
+    all_candidates = detect_peaks(global_flux, 0.075, 0.99)
+    print(f"   [{mode}] {start:.2f}s -> {start + duration:.2f}s · "
+          f"ogg {real_duration:.2f}s · {len(all_candidates)} onsets · "
+          f"bpm {bpm:.1f}")
+
+    scale = duration / SHORT_SECONDS
+    charts = {}
+    counts = {}
+    sustain_shares = {}
+    for difficulty in DIFFICULTIES:
+        rules = DIFFICULTY_RULES[difficulty]
+        candidates = detect_peaks(
+            global_flux, float(rules["gap"]), float(rules["keep"])
+        )
+        floor = int(round(float(rules["floor"]) * scale))
+        cap = int(round(float(rules["cap"]) * scale))
+        # Apply density floors/caps by relaxing or tightening slightly.
+        if len(candidates) < floor:
+            relaxed = float(rules["gap"]) * 0.72
+            candidates = detect_peaks(
+                global_flux, relaxed, min(0.999, float(rules["keep"]) + 0.15)
             )
-        if not any(len(lanes) >= 2 for lanes in lanes_at_time.values()) and notes:
-            middle = notes[len(notes) // 2]
-            second = (int(middle["lane"]) + 1) % 4
-            notes.append({
-                "time": float(middle["time"]),
-                "lane": second,
-                "duration": 0.0,
-            })
-            notes.sort(key=lambda item: (float(item["time"]), int(item["lane"])))
-    return notes
+        if len(candidates) > cap:
+            candidates = limit_candidates(candidates, cap)
+        notes = build_beatmap(
+            log_energy, normalised_flux, global_flux,
+            candidates, difficulty, song, mode, real_duration,
+        )
+        sustains = sum(
+            1 for note in notes
+            if float(note.get("duration", 0.0)) >= SUSTAIN_MIN_SECONDS
+        )
+        counts[difficulty] = len(notes)
+        sustain_shares[difficulty] = (
+            sustains / float(len(notes)) if notes else 0.0
+        )
+        charts[difficulty] = {
+            "format": "studio-run-beatmap-v3",
+            "songId": song["songId"],
+            "title": song["title"],
+            "artist": song["artist"],
+            "mode": mode,
+            "difficulty": difficulty,
+            "bpm": bpm,
+            "duration": round(real_duration, 3),
+            "loopDuration": round(real_duration, 3),
+            "fullSong": True,
+            "warmupSeconds": WARMUP_SECONDS,
+            "warmupMinDensity": WARMUP_MIN_DENSITY,
+            "noChordsBefore": WARMUP_NO_CHORDS_SECONDS,
+            "laneBands": BAND_NAMES,
+            "noteCount": len(notes),
+            "notes": notes,
+        }
+    print(f"   [{mode}] notes e/n/h/x = {counts['easy']}/{counts['normal']}/"
+          f"{counts['hard']}/{counts['expert']} · sustains "
+          f"{sustain_shares['easy']:.0%}/{sustain_shares['normal']:.0%}/"
+          f"{sustain_shares['hard']:.0%}/{sustain_shares['expert']:.0%}")
+
+    return {
+        "mode": mode,
+        "path": out_path,
+        "start": start,
+        "requestedDuration": duration,
+        "duration": real_duration,
+        "bpm": bpm,
+        "charts": charts,
+        "counts": counts,
+        "sustainShares": sustain_shares,
+        "bytes": out_path.stat().st_size,
+    }
 
 
-# ---------------------------------------------------------------------------
-# Song processing
-# ---------------------------------------------------------------------------
-
-def process_song(song: dict, quality: int) -> dict:
+def process_song(song: dict) -> dict:
     source = RAW_DIR / song["file"]
     if not source.is_file():
         raise FileNotFoundError(
@@ -512,130 +808,100 @@ def process_song(song: dict, quality: int) -> dict:
 
     print(f"\n== {song['title']} · {song['artist']} ==")
     print(f"   master: {source.name} ({source.stat().st_size / 1048576:.2f} MB)")
-    full = ffmpeg_decode(source, channels=1)
-    total = full.size / SAMPLE_RATE
-    start = best_window_start(full)
-    print(f"   duration {total:.1f}s · energetic window {start:.2f}s -> "
-          f"{start + SEGMENT_SECONDS:.2f}s")
+    master = ffmpeg_decode(source, channels=1)
+    total = master.size / SAMPLE_RATE
+    first_sound = first_audible_time(master)
 
-    ogg_path = SONGS_DIR / f"{song['songId']}.ogg"
-    export_ogg(source, start, ogg_path, quality)
-
-    segment = ffmpeg_decode(
-        source, start=start, duration=SEGMENT_SECONDS, af=fade_filter(), channels=1
+    # Full mode: start at the real beginning unless the intro is dead air.
+    full_start = (
+        max(0.0, first_sound - SILENCE_LEAD_SECONDS)
+        if first_sound > SILENCE_LIMIT_SECONDS else 0.0
     )
-    # Keep analysis aligned with the exported 65 s.
-    expected = int(SEGMENT_SECONDS * SAMPLE_RATE)
-    if segment.size < expected:
-        segment = np.pad(segment, (0, expected - segment.size))
-    else:
-        segment = segment[:expected]
+    full_duration = min(FULL_MAX_SECONDS, max(1.0, total - full_start))
 
-    log_energy, normalised_flux, global_flux = stft_bands(segment)
-    bpm = detect_bpm(global_flux, float(song["bpmHint"]))
+    # Short mode: the most energetic 65 s window (climax / solo).
+    short_start = best_window_start(master, SHORT_SECONDS)
+    short_duration = min(SHORT_SECONDS, max(1.0, total - short_start))
 
-    all_candidates = detect_peaks(global_flux, 0.075, 0.99)
-    print(f"   ondetect: {len(all_candidates)} onsets · bpm {bpm:.1f}")
+    print(f"   duration {total:.1f}s · first sound {first_sound:.2f}s · "
+          f"full start {full_start:.2f}s ({full_duration:.1f}s) · "
+          f"short window {short_start:.2f}s ({short_duration:.1f}s)")
+    del master
 
-    beatmaps = {}
-    counts = {}
-    for difficulty in DIFFICULTIES:
-        rules = DIFFICULTY_RULES[difficulty]
-        candidates = detect_peaks(
-            global_flux, float(rules["gap"]), float(rules["keep"])
-        )
-        # Apply density floors/caps by relaxing or tightening slightly.
-        if len(candidates) < int(rules["floor"]):
-            relaxed = float(rules["gap"]) * 0.72
-            candidates = detect_peaks(
-                global_flux, relaxed, min(0.999, float(rules["keep"]) + 0.15)
-            )
-        if len(candidates) > int(rules["cap"]):
-            candidates = candidates[: int(rules["cap"])]
-        notes = build_beatmap(
-            log_energy, normalised_flux, global_flux,
-            candidates, difficulty, song,
-        )
-        notes = ensure_minimums(notes, difficulty)
-        counts[difficulty] = len(notes)
-        beatmaps[difficulty] = {
-            "format": "studio-run-beatmap-v2",
-            "songId": song["songId"],
-            "title": song["title"],
-            "artist": song["artist"],
-            "difficulty": difficulty,
-            "bpm": bpm,
-            "duration": SEGMENT_SECONDS,
-            "loopDuration": SEGMENT_SECONDS,
-            "fullSong": True,
-            "laneBands": BAND_NAMES,
-            "noteCount": len(notes),
-            "notes": notes,
-        }
+    full = process_mode(source, song, "full", full_start, full_duration)
+    short = process_mode(source, song, "short", short_start, short_duration)
+    modes = {"full": full, "short": short}
 
-    # Star thresholds are calibrated on the NORMAL chart.  A full combo keeps
-    # the x4 combo multiplier, so the practical ceiling is notes * 120 * 4.
-    normal_max = float(counts["normal"]) * 120.0 * 4.0
-    star_thresholds = [
-        int(round(normal_max * 0.14)),
-        int(round(normal_max * 0.32)),
-        int(round(normal_max * 0.52)),
-    ]
+    # Publish both masters next to the Web export.
+    for item in modes.values():
+        web_path = WEB_AUDIO_DIR / item["path"].name
+        web_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(item["path"], web_path)
 
-    size = ogg_path.stat().st_size
-    real_duration = ogg_duration(ogg_path)
-    print(f"   ogg: {size / 1024.0:.0f} KB · {real_duration:.2f}s · "
-          f"notes e/n/h/x = {counts['easy']}/{counts['normal']}/"
-          f"{counts['hard']}/{counts['expert']}")
-
-    web_path = WEB_AUDIO_DIR / ogg_path.name
-    web_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ogg_path, web_path)
+    full_thresholds = star_thresholds(full["counts"]["normal"])
+    short_thresholds = star_thresholds(short["counts"]["normal"])
 
     song_entry = {
         "songId": song["songId"],
         "title": song["title"],
         "artist": song["artist"],
         "subtitle": song["subtitle"],
-        "bpm": bpm,
+        "bpm": full["bpm"],
+        "shortBpm": short["bpm"],
         "bars": 0,
-        "duration": SEGMENT_SECONDS,
-        "loopDuration": SEGMENT_SECONDS,
+        # ``duration`` mirrors the default (full) mode for legacy readers.
+        "duration": round(full["duration"], 3),
+        "loopDuration": round(full["duration"], 3),
+        "fullDuration": round(full["duration"], 3),
+        "shortDuration": round(short["duration"], 3),
         "fullSong": True,
+        "modes": list(MODES),
+        "defaultMode": DEFAULT_MODE,
+        "firstSound": round(first_sound, 3),
+        "fullStart": round(full_start, 3),
         "genreTag": song["genreTag"],
         "unlockLevel": int(song["unlockLevel"]),
         "unlockCost": int(song["unlockCost"]),
         "difficulties": list(DIFFICULTIES),
         "defaultDifficulty": "normal",
-        "starThresholds": star_thresholds,
+        "starThresholds": full_thresholds,
+        "shortStarThresholds": short_thresholds,
         "rewardPieceId": song["reward"],
         "color": song["color"],
-        "audioPath": f"res://assets/audio/songs/{song['songId']}.ogg",
-        "backingPath": f"res://assets/audio/songs/{song['songId']}.ogg",
+        "audioPath": f"res://assets/audio/songs/{song['songId']}_full.ogg",
+        "backingPath": f"res://assets/audio/songs/{song['songId']}_full.ogg",
+        "fullAudioPath": f"res://assets/audio/songs/{song['songId']}_full.ogg",
+        "shortAudioPath": f"res://assets/audio/songs/{song['songId']}_short.ogg",
         "leadPath": "",
         "sourceFile": song["file"],
-        "oggBytes": int(size),
+        "oggBytes": int(full["bytes"]),
+        "shortOggBytes": int(short["bytes"]),
     }
     return {
         "entry": song_entry,
-        "beatmaps": beatmaps,
-        "counts": counts,
-        "size": int(size),
-        "duration": real_duration,
+        "modes": modes,
         "source": source,
-        "start": start,
-        "quality": quality,
     }
+
+
+def remove_stale_assets(song_ids: list[str]) -> None:
+    """Drop the previous single-master files and their Godot import stubs."""
+    for song_id in song_ids:
+        for folder in (SONGS_DIR, WEB_AUDIO_DIR):
+            for suffix in (".ogg", ".ogg.import"):
+                stale = folder / f"{song_id}{suffix}"
+                if stale.is_file():
+                    stale.unlink()
 
 
 def update_pieces(song_ids: list[str]) -> None:
     path = DATA_DIR / "pieces.json"
     pieces = json.loads(path.read_text(encoding="utf-8"))
     for index, piece in enumerate(pieces):
-        # The old procedural stems no longer exist: point previews at a real
-        # 65 s master so the shop/gallery never requests a missing asset.
+        # Shop/gallery previews use the 65 s master so they load instantly.
         piece["stemPath"] = (
-            f"res://assets/audio/songs/{song_ids[index % len(song_ids)]}.ogg"
+            f"res://assets/audio/songs/"
+            f"{song_ids[index % len(song_ids)]}_short.ogg"
         )
         piece["instrumentCategory"] = "guitar"
     path.write_text(
@@ -653,48 +919,31 @@ def main() -> int:
     SONGS_DIR.mkdir(parents=True, exist_ok=True)
     BEATMAP_DIR.mkdir(parents=True, exist_ok=True)
     WEB_AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+    remove_stale_assets([song["songId"] for song in SONGS])
 
-    # Remove stale generated beatmaps so the directory always mirrors the six
-    # real songs (24 files).
-    wanted = {f"{song['songId']}_{difficulty}.json"
-              for song in SONGS for difficulty in DIFFICULTIES}
+    # The directory always mirrors the 6 songs x 2 modes x 4 difficulties.
+    wanted = {
+        f"{song['songId']}_{mode}_{difficulty}.json"
+        for song in SONGS for mode in MODES for difficulty in DIFFICULTIES
+    }
     for old in BEATMAP_DIR.glob("*.json"):
         if old.name not in wanted:
             old.unlink()
 
-    # Decode/analyse every song once, then shave only the largest OGGs if the
-    # strict five-megabyte budget is exceeded. This keeps the rest at q2.
-    quality = 2
-    results = [process_song(song, quality) for song in SONGS]
-    budget = 5_000_000
-    while sum(item["size"] for item in results) > budget:
-        candidates = [item for item in results if int(item["quality"]) > 0]
-        if not candidates:
-            break
-        target = max(candidates, key=lambda item: int(item["size"]))
-        new_quality = int(target["quality"]) - 1
-        ogg_path = SONGS_DIR / f"{target['entry']['songId']}.ogg"
-        old_size = int(target["size"])
-        export_ogg(target["source"], float(target["start"]), ogg_path, new_quality)
-        target["size"] = ogg_path.stat().st_size
-        target["quality"] = new_quality
-        target["duration"] = ogg_duration(ogg_path)
-        target["entry"]["oggBytes"] = int(target["size"])
-        shutil.copy2(ogg_path, WEB_AUDIO_DIR / ogg_path.name)
-        print(f"   budget: {target['entry']['songId']} q{new_quality} "
-              f"{old_size / 1024.0:.0f} -> {target['size'] / 1024.0:.0f} KB")
+    results = [process_song(song) for song in SONGS]
 
     song_entries = []
     for item in results:
         song_entries.append(item["entry"])
-        for difficulty, beatmap in item["beatmaps"].items():
-            path = BEATMAP_DIR / (
-                f"{item['entry']['songId']}_{difficulty}.json"
-            )
-            path.write_text(
-                json.dumps(beatmap, ensure_ascii=False, indent=1) + "\n",
-                encoding="utf-8",
-            )
+        for mode, mode_data in item["modes"].items():
+            for difficulty, beatmap in mode_data["charts"].items():
+                path = BEATMAP_DIR / (
+                    f"{item['entry']['songId']}_{mode}_{difficulty}.json"
+                )
+                path.write_text(
+                    json.dumps(beatmap, ensure_ascii=False, indent=1) + "\n",
+                    encoding="utf-8",
+                )
 
     songs_path = DATA_DIR / "songs.json"
     songs_path.write_text(
@@ -703,22 +952,31 @@ def main() -> int:
     )
     update_pieces([entry["songId"] for entry in song_entries])
 
-    total_bytes = sum(item["size"] for item in results)
-    print("\n" + "=" * 62)
-    print(f"6 canciones reales · {total_bytes / (1024.0 * 1024.0):.2f} MB de OGG")
+    full_bytes = sum(
+        int(item["entry"]["oggBytes"]) for item in results
+    )
+    short_bytes = sum(
+        int(item["entry"]["shortOggBytes"]) for item in results
+    )
+    total_bytes = full_bytes + short_bytes
+    print("\n" + "=" * 72)
+    print(f"6 canciones reales · full {full_bytes / 1048576:.2f} MB + "
+          f"short {short_bytes / 1048576:.2f} MB = "
+          f"{total_bytes / 1048576:.2f} MB de OGG")
     for item in results:
         entry = item["entry"]
-        thresholds = entry["starThresholds"]
-        print(f"  {entry['songId']:<22} {item['duration']:6.2f}s "
-              f"{item['size'] / 1024.0:6.0f} KB  "
-              f"{item['counts']['normal']:4d} notas normal  "
-              f"stars={thresholds}")
-    print(f"  24 beatmaps en {BEATMAP_DIR}")
+        print(
+            f"  {entry['songId']:<22} "
+            f"full {entry['fullDuration']:6.2f}s "
+            f"{entry['oggBytes'] / 1024.0:6.0f} KB  "
+            f"short {entry['shortDuration']:5.2f}s "
+            f"{entry['shortOggBytes'] / 1024.0:5.0f} KB  "
+            f"normal full/short notes={item['modes']['full']['counts']['normal']}/"
+            f"{item['modes']['short']['counts']['normal']}"
+        )
+    print(f"  48 beatmaps en {BEATMAP_DIR}")
     print(f"  audio web en {WEB_AUDIO_DIR}")
-    print("=" * 62)
-    if total_bytes >= 5_000_000:
-        print("WARNING: OGG budget still >= 5 MB", file=sys.stderr)
-        return 2
+    print("=" * 72)
     return 0
 
 

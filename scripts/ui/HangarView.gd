@@ -9,7 +9,8 @@ extends Control
 ## difficulty buttons, vector star records and a big neon [TOCAR EN VIVO].
 ## No Unicode stars/emoji are used anywhere: ratings are `VectorStar` nodes.
 
-signal play_requested(song_id: String, difficulty: String, piece_id: String)
+signal play_requested(song_id: String, difficulty: String, piece_id: String,
+	mode: String)
 signal open_store_requested(product_slug: String)
 
 const ThemeFactoryScript = preload("res://scripts/ui/ThemeFactory.gd")
@@ -27,6 +28,15 @@ const DIFFICULTY_LABELS := {
 	"hard": "DIFÍCIL",
 	"expert": "EXPERTO",
 }
+const MODE_ORDER := ["full", "short"]
+const MODE_LABELS := {
+	"full": "MODO COMPLETO (Hasta 5 min)",
+	"short": "MODO RÁPIDO (~1 min)",
+}
+const MODE_SHORT_LABELS := {
+	"full": "COMPLETO",
+	"short": "RÁPIDO",
+}
 
 const COUPON_DESCRIPTIONS := {
 	"STUDIO-RARE-10": "10% en una pieza RARE",
@@ -42,6 +52,7 @@ var _songs: Array = []
 var _selected_piece_id := ""
 var _selected_song_id := ""
 var _selected_difficulty := "normal"
+var _selected_mode := "full"
 var _active_tab := "hangar"
 
 var _level_label: Label
@@ -74,6 +85,9 @@ var _song_difficulty_buttons: Dictionary = {}
 var _song_panels: Dictionary = {}
 var _setlist_header: Label
 var _big_play_button: Button
+var _mode_buttons: Dictionary = {}
+var _global_difficulty_buttons: Dictionary = {}
+var _play_pulse_tween: Tween
 
 var _feedback_label: Label
 var _coupon_modal: PanelContainer
@@ -232,6 +246,40 @@ func get_selected_difficulty() -> String:
 	return _selected_difficulty
 
 
+## Duration master selected for the next run: "full" (default) or "short".
+func get_selected_mode() -> String:
+	return _selected_mode
+
+
+func get_mode_button_count() -> int:
+	return _mode_buttons.size()
+
+
+func get_mode_button_text(mode: String) -> String:
+	var button: Button = _mode_buttons.get(mode)
+	return button.text if button != null else ""
+
+
+func get_global_difficulty_button_count() -> int:
+	return _global_difficulty_buttons.size()
+
+
+## Song cards expose a neon hover state (vinyl/poster shelf).
+func get_song_visual_glow(song_id: String) -> float:
+	var panel: PanelContainer = _song_panels.get(song_id)
+	if panel == null:
+		return 0.0
+	return float(panel.get_meta("neon_glow", 0.0))
+
+
+func set_song_mode(mode: String) -> bool:
+	if not MODE_ORDER.has(mode):
+		return false
+	_selected_mode = mode
+	refresh()
+	return true
+
+
 func get_song(song_id: String) -> Dictionary:
 	if _game_state != null:
 		return _game_state.get_song(song_id)
@@ -270,6 +318,10 @@ func select_song(song_id: String) -> bool:
 		_selected_difficulty = str(song.get(
 			"defaultDifficulty", available[0] if not available.is_empty() else "normal"
 		))
+	var modes: Variant = song.get("modes", ["full"])
+	if modes is Array and not (modes as Array).is_empty() \
+			and not (modes as Array).has(_selected_mode):
+		_selected_mode = str(song.get("defaultMode", "full"))
 	refresh()
 	return true
 
@@ -315,7 +367,13 @@ func request_play() -> bool:
 	var available: Array = song.get("difficulties", [])
 	if not available.has(_selected_difficulty):
 		return false
-	play_requested.emit(_selected_song_id, _selected_difficulty, _selected_piece_id)
+	var modes: Variant = song.get("modes", ["full"])
+	if modes is Array and not (modes as Array).is_empty() \
+			and not (modes as Array).has(_selected_mode):
+		_selected_mode = str(song.get("defaultMode", "full"))
+	play_requested.emit(
+		_selected_song_id, _selected_difficulty, _selected_piece_id, _selected_mode
+	)
 	return true
 
 
@@ -350,6 +408,7 @@ func refresh() -> void:
 	_refresh_stats()
 	_rebuild_carousel()
 	_refresh_setlist()
+	_refresh_selectors()
 	_refresh_big_play()
 
 	if _coupon_modal != null and _coupon_modal.visible:
@@ -664,6 +723,47 @@ func _build_right(panel: PanelContainer) -> void:
 	genre_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
 	header_row.add_child(genre_hint)
 
+	# Duration master selector (top of the setlist): full 5 min vs 1 min rush.
+	var mode_row := HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 8)
+	root.add_child(mode_row)
+	_mode_buttons.clear()
+	for mode: String in MODE_ORDER:
+		var mode_button := ThemeFactoryScript.make_button(
+			str(MODE_LABELS.get(mode, mode.to_upper())), "ghost"
+		)
+		mode_button.add_theme_font_size_override("font_size", 12)
+		mode_button.custom_minimum_size = Vector2(0, 38)
+		mode_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mode_button.tooltip_text = (
+			"Canción completa con intro, solos y outro"
+			if mode == "full" else "Clímax de ~1 minuto para sesiones rápidas"
+		)
+		mode_button.pressed.connect(set_song_mode.bind(mode))
+		mode_row.add_child(mode_button)
+		_mode_buttons[mode] = mode_button
+
+	# Difficulty selector for the selected song.
+	var difficulty_row := HBoxContainer.new()
+	difficulty_row.add_theme_constant_override("separation", 6)
+	root.add_child(difficulty_row)
+	var difficulty_caption := ThemeFactoryScript.make_label("DIFICULTAD", 10,
+		ThemeFactoryScript.MUTED)
+	difficulty_caption.autowrap_mode = TextServer.AUTOWRAP_OFF
+	difficulty_caption.custom_minimum_size = Vector2(78, 0)
+	difficulty_row.add_child(difficulty_caption)
+	_global_difficulty_buttons.clear()
+	for difficulty: String in DIFFICULTY_ORDER:
+		var button := ThemeFactoryScript.make_button(
+			str(DIFFICULTY_LABELS.get(difficulty, difficulty.to_upper())), "ghost"
+		)
+		button.add_theme_font_size_override("font_size", 11)
+		button.custom_minimum_size = Vector2(0, 34)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.pressed.connect(_on_global_difficulty_pressed.bind(difficulty))
+		difficulty_row.add_child(button)
+		_global_difficulty_buttons[difficulty] = button
+
 	_setlist_scroll = ScrollContainer.new()
 	_setlist_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_setlist_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -923,6 +1023,9 @@ func _build_song_card(song: Dictionary) -> PanelContainer:
 		)
 	)
 	panel.gui_input.connect(_on_song_panel_input.bind(song_id))
+	panel.mouse_entered.connect(_on_song_panel_hover.bind(song_id, true))
+	panel.mouse_exited.connect(_on_song_panel_hover.bind(song_id, false))
+	panel.set_meta("neon_glow", 1.0 if selected else 0.0)
 	_song_panels[song_id] = panel
 
 	var box := VBoxContainer.new()
@@ -1035,14 +1138,64 @@ func _build_song_card(song: Dictionary) -> PanelContainer:
 	return panel
 
 
+## Repaints the top mode / difficulty selectors and the song cards without
+## rebuilding the whole list.
+func _refresh_selectors() -> void:
+	for mode: String in MODE_ORDER:
+		var button: Button = _mode_buttons.get(mode)
+		if button == null:
+			continue
+		var selected := _selected_mode == mode
+		button.add_theme_stylebox_override(
+			"normal",
+			ThemeFactoryScript.panel_style(
+				Color(ThemeFactoryScript.NEON_CYAN, 0.24 if selected else 0.0),
+				ThemeFactoryScript.NEON_CYAN if selected
+				else Color(ThemeFactoryScript.BORDER, 0.30),
+				2 if selected else 1, 12, 6
+			)
+		)
+		button.add_theme_color_override(
+			"font_color",
+			ThemeFactoryScript.GOLD if selected else ThemeFactoryScript.TEXT
+		)
+	var song := get_song(_selected_song_id)
+	var available: Array = song.get("difficulties", [])
+	for difficulty: String in DIFFICULTY_ORDER:
+		var button: Button = _global_difficulty_buttons.get(difficulty)
+		if button == null:
+			continue
+		var is_available := available.has(difficulty)
+		var selected := _selected_difficulty == difficulty
+		button.disabled = not is_available
+		var accent := Color.from_string(
+			str(song.get("color", "#F59E0B")), ThemeFactoryScript.ACCENT
+		)
+		button.add_theme_stylebox_override(
+			"normal",
+			ThemeFactoryScript.panel_style(
+				Color(accent, 0.22 if selected else 0.0),
+				accent if selected else Color(ThemeFactoryScript.BORDER, 0.30),
+				2 if selected else 1, 10, 5
+			)
+		)
+		button.add_theme_color_override(
+			"font_color",
+			accent if selected else ThemeFactoryScript.TEXT
+		)
+
+
 func _refresh_big_play() -> void:
 	if _big_play_button == null or _game_state == null:
 		return
 	var song := get_song(_selected_song_id)
 	var unlocked: bool = not song.is_empty() and bool(_game_state.is_song_unlocked(_selected_song_id))
-	var label := "TOCAR EN VIVO"
+	var label := "¡TOCAR AHORA!"
 	if not song.is_empty():
-		label += " · %s" % str(DIFFICULTY_LABELS.get(_selected_difficulty, "NORMAL"))
+		label += " · %s · %s" % [
+			str(DIFFICULTY_LABELS.get(_selected_difficulty, "NORMAL")),
+			str(MODE_SHORT_LABELS.get(_selected_mode, "COMPLETO")),
+		]
 	_big_play_button.text = label
 	_big_play_button.disabled = not unlocked
 	_big_play_button.add_theme_stylebox_override(
@@ -1052,6 +1205,23 @@ func _refresh_big_play() -> void:
 			ThemeFactoryScript.NEON_CYAN if unlocked else ThemeFactoryScript.MUTED,
 			3, 16, 10
 		)
+	)
+	if unlocked and (_play_pulse_tween == null or not _play_pulse_tween.is_valid()):
+		_start_play_pulse()
+
+
+func _start_play_pulse() -> void:
+	if _big_play_button == null:
+		return
+	if _play_pulse_tween != null and _play_pulse_tween.is_valid():
+		_play_pulse_tween.kill()
+	_big_play_button.pivot_offset = Vector2(0, 0)
+	_play_pulse_tween = create_tween().set_loops()
+	_play_pulse_tween.tween_property(
+		_big_play_button, "modulate", Color(1.0, 1.0, 1.0, 1.0), 0.55
+	)
+	_play_pulse_tween.tween_property(
+		_big_play_button, "modulate", Color(1.16, 1.10, 0.55, 1.0), 0.55
 	)
 
 
@@ -1064,6 +1234,39 @@ func _set_tab(tab: String) -> void:
 		)
 	if tab == "setlist" and _setlist_scroll != null:
 		_setlist_scroll.scroll_vertical = 0
+
+
+## Neon glow when the pointer crosses a vinyl/poster song card.
+func _on_song_panel_hover(song_id: String, hovered: bool) -> void:
+	var panel: PanelContainer = _song_panels.get(song_id)
+	if panel == null or not is_instance_valid(panel):
+		return
+	var song := get_song(song_id)
+	var accent := Color.from_string(
+		str(song.get("color", "#F59E0B")), ThemeFactoryScript.ACCENT
+	)
+	var selected := song_id == _selected_song_id
+	var glow := 1.0 if (hovered or selected) else 0.0
+	panel.set_meta("neon_glow", glow)
+	var border := accent if (hovered or selected) \
+		else Color(ThemeFactoryScript.BORDER, 0.35)
+	var bg := ThemeFactoryScript.CARD
+	if hovered:
+		bg = ThemeFactoryScript.CARD.lightened(0.10)
+		border = accent.lightened(0.25)
+	panel.add_theme_stylebox_override(
+		"panel",
+		ThemeFactoryScript.panel_style(
+			Color(bg, 0.92), border, 3 if (hovered or selected) else 1, 12, 8
+		)
+	)
+	panel.modulate = Color(1.10, 1.06, 0.92, 1.0) if hovered else Color.WHITE
+
+
+func _on_global_difficulty_pressed(difficulty: String) -> void:
+	if _selected_song_id.is_empty():
+		return
+	set_song_difficulty(_selected_song_id, difficulty)
 
 
 func _on_song_panel_input(event: InputEvent, song_id: String) -> void:
@@ -1159,6 +1362,10 @@ func _ensure_selection() -> void:
 				"defaultDifficulty",
 				available[0] if not available.is_empty() else "normal"
 			))
+		var modes: Variant = song.get("modes", ["full"])
+		if modes is Array and not (modes as Array).is_empty() \
+				and not (modes as Array).has(_selected_mode):
+			_selected_mode = str(song.get("defaultMode", "full"))
 
 
 func _is_piece_unlocked(piece_id: String) -> bool:

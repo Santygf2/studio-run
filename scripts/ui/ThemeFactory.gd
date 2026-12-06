@@ -28,14 +28,14 @@ const RARITY_COLORS := {
 	"LEGENDARY": Color("#FFE600"),
 }
 
-## Guitar Flash Edition neon lane palette and keyboard labels.
+## Guitar Flash Edition neon lane palette and two-handed keyboard labels.
 const LANE_COLORS := [
-	Color("#FF1E56"),  # Rojo neón (A)
-	Color("#00FF66"),  # Verde neón (S)
-	Color("#00D4FF"),  # Azul cian (D)
-	Color("#FFE600"),  # Amarillo/oro (F)
+	Color("#FF1E56"),  # Rojo neón (A · mano izquierda)
+	Color("#00FF66"),  # Verde neón (S · mano izquierda)
+	Color("#00D4FF"),  # Azul cian (J · mano derecha)
+	Color("#FFE600"),  # Amarillo/oro (K · mano derecha)
 ]
-const LANE_KEYS := ["A", "S", "D", "F"]
+const LANE_KEYS := ["A", "S", "J", "K"]
 const OVERDRIVE_GOLD := Color("#FFE600")
 const OVERDRIVE_CYAN := Color("#00D4FF")
 const OVERDRIVE_FLAME := Color("#FF8A00")

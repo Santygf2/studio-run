@@ -4,11 +4,21 @@
     "title": "Smoke on the Water",
     "artist": "Deep Purple",
     "subtitle": "Hard Rock · el riff más famoso del planeta",
-    "bpm": 117.5,
+    "bpm": 112.0,
+    "shortBpm": 117.5,
     "bars": 0,
-    "duration": 65.0,
-    "loopDuration": 65.0,
+    "duration": 300.0,
+    "loopDuration": 300.0,
+    "fullDuration": 300.0,
+    "shortDuration": 65.0,
     "fullSong": true,
+    "modes": [
+      "full",
+      "short"
+    ],
+    "defaultMode": "full",
+    "firstSound": 0.06,
+    "fullStart": 0.0,
     "genreTag": "Hard Rock",
     "unlockLevel": 1,
     "unlockCost": 0,
@@ -20,28 +30,46 @@
     ],
     "defaultDifficulty": "normal",
     "starThresholds": [
-      12634,
-      28877,
-      46925
+      54230,
+      123955,
+      201427
+    ],
+    "shortStarThresholds": [
+      11760,
+      26880,
+      43680
     ],
     "rewardPieceId": "squier_tele_olympic_white",
     "color": "#FF1E56",
-    "audioPath": "res://assets/audio/songs/smoke_on_the_water.ogg",
-    "backingPath": "res://assets/audio/songs/smoke_on_the_water.ogg",
+    "audioPath": "res://assets/audio/songs/smoke_on_the_water_full.ogg",
+    "backingPath": "res://assets/audio/songs/smoke_on_the_water_full.ogg",
+    "fullAudioPath": "res://assets/audio/songs/smoke_on_the_water_full.ogg",
+    "shortAudioPath": "res://assets/audio/songs/smoke_on_the_water_short.ogg",
     "leadPath": "",
     "sourceFile": "song_01_smoke.mp3",
-    "oggBytes": 620237
+    "oggBytes": 3822881,
+    "shortOggBytes": 821679
   },
   {
     "songId": "back_in_black",
     "title": "Back in Black",
     "artist": "AC/DC",
     "subtitle": "Classic Rock · himno de estadio con groove perfecto",
-    "bpm": 97.5,
+    "bpm": 94.0,
+    "shortBpm": 97.5,
     "bars": 0,
-    "duration": 65.0,
-    "loopDuration": 65.0,
+    "duration": 253.84,
+    "loopDuration": 253.84,
+    "fullDuration": 253.84,
+    "shortDuration": 65.0,
     "fullSong": true,
+    "modes": [
+      "full",
+      "short"
+    ],
+    "defaultMode": "full",
+    "firstSound": 0.44,
+    "fullStart": 0.0,
     "genreTag": "Classic Rock",
     "unlockLevel": 1,
     "unlockCost": 0,
@@ -53,28 +81,46 @@
     ],
     "defaultDifficulty": "normal",
     "starThresholds": [
-      9274,
-      21197,
-      34445
+      36758,
+      84019,
+      136531
+    ],
+    "shortStarThresholds": [
+      8602,
+      19661,
+      31949
     ],
     "rewardPieceId": "fender_strat_black",
     "color": "#00D4FF",
-    "audioPath": "res://assets/audio/songs/back_in_black.ogg",
-    "backingPath": "res://assets/audio/songs/back_in_black.ogg",
+    "audioPath": "res://assets/audio/songs/back_in_black_full.ogg",
+    "backingPath": "res://assets/audio/songs/back_in_black_full.ogg",
+    "fullAudioPath": "res://assets/audio/songs/back_in_black_full.ogg",
+    "shortAudioPath": "res://assets/audio/songs/back_in_black_short.ogg",
     "leadPath": "",
     "sourceFile": "song_02_back_in_black.mp3",
-    "oggBytes": 577814
+    "oggBytes": 5128294,
+    "shortOggBytes": 1293976
   },
   {
     "songId": "sweet_child",
     "title": "Sweet Child O' Mine",
     "artist": "Guns N' Roses",
     "subtitle": "Glam Rock · arpegio brillante y solo eterno",
-    "bpm": 84.7,
+    "bpm": 125.0,
+    "shortBpm": 84.7,
     "bars": 0,
-    "duration": 65.0,
-    "loopDuration": 65.0,
+    "duration": 300.0,
+    "loopDuration": 300.0,
+    "fullDuration": 300.0,
+    "shortDuration": 65.0,
     "fullSong": true,
+    "modes": [
+      "full",
+      "short"
+    ],
+    "defaultMode": "full",
+    "firstSound": 0.92,
+    "fullStart": 0.0,
     "genreTag": "Glam Rock",
     "unlockLevel": 2,
     "unlockCost": 300,
@@ -86,17 +132,25 @@
     ],
     "defaultDifficulty": "normal",
     "starThresholds": [
-      11155,
-      25498,
-      41434
+      52282,
+      119501,
+      194189
+    ],
+    "shortStarThresholds": [
+      10416,
+      23808,
+      38688
     ],
     "rewardPieceId": "fender_strat_sunburst",
     "color": "#FF8A00",
-    "audioPath": "res://assets/audio/songs/sweet_child.ogg",
-    "backingPath": "res://assets/audio/songs/sweet_child.ogg",
+    "audioPath": "res://assets/audio/songs/sweet_child_full.ogg",
+    "backingPath": "res://assets/audio/songs/sweet_child_full.ogg",
+    "fullAudioPath": "res://assets/audio/songs/sweet_child_full.ogg",
+    "shortAudioPath": "res://assets/audio/songs/sweet_child_short.ogg",
     "leadPath": "",
     "sourceFile": "song_03_sweet_child.mp3",
-    "oggBytes": 835032
+    "oggBytes": 4905154,
+    "shortOggBytes": 1097006
   },
   {
     "songId": "hotel_california",
@@ -104,10 +158,20 @@
     "artist": "Eagles",
     "subtitle": "Rock Solo · arpegios, twin guitars y sustain",
     "bpm": 74.0,
+    "shortBpm": 74.0,
     "bars": 0,
-    "duration": 65.0,
-    "loopDuration": 65.0,
+    "duration": 300.0,
+    "loopDuration": 300.0,
+    "fullDuration": 300.0,
+    "shortDuration": 65.0,
     "fullSong": true,
+    "modes": [
+      "full",
+      "short"
+    ],
+    "defaultMode": "full",
+    "firstSound": 1.0,
+    "fullStart": 0.0,
     "genreTag": "Rock Solo",
     "unlockLevel": 3,
     "unlockCost": 600,
@@ -119,17 +183,25 @@
     ],
     "defaultDifficulty": "normal",
     "starThresholds": [
-      12970,
-      29645,
-      48173
+      54365,
+      124262,
+      201926
+    ],
+    "shortStarThresholds": [
+      11088,
+      25344,
+      41184
     ],
     "rewardPieceId": "fender_strat_left_black",
     "color": "#FFE600",
-    "audioPath": "res://assets/audio/songs/hotel_california.ogg",
-    "backingPath": "res://assets/audio/songs/hotel_california.ogg",
+    "audioPath": "res://assets/audio/songs/hotel_california_full.ogg",
+    "backingPath": "res://assets/audio/songs/hotel_california_full.ogg",
+    "fullAudioPath": "res://assets/audio/songs/hotel_california_full.ogg",
+    "shortAudioPath": "res://assets/audio/songs/hotel_california_short.ogg",
     "leadPath": "",
     "sourceFile": "song_04_hotel_california.mp3",
-    "oggBytes": 786768
+    "oggBytes": 4703466,
+    "shortOggBytes": 1025057
   },
   {
     "songId": "master_of_puppets",
@@ -137,10 +209,20 @@
     "artist": "Metallica",
     "subtitle": "Thrash Metal · palm-mute demoledor a toda velocidad",
     "bpm": 212.0,
+    "shortBpm": 212.0,
     "bars": 0,
-    "duration": 65.0,
-    "loopDuration": 65.0,
+    "duration": 300.0,
+    "loopDuration": 300.0,
+    "fullDuration": 300.0,
+    "shortDuration": 65.0,
     "fullSong": true,
+    "modes": [
+      "full",
+      "short"
+    ],
+    "defaultMode": "full",
+    "firstSound": 0.3,
+    "fullStart": 0.0,
     "genreTag": "Thrash Metal",
     "unlockLevel": 4,
     "unlockCost": 900,
@@ -152,17 +234,25 @@
     ],
     "defaultDifficulty": "normal",
     "starThresholds": [
-      13104,
-      29952,
-      48672
+      51206,
+      117043,
+      190195
+    ],
+    "shortStarThresholds": [
+      11760,
+      26880,
+      43680
     ],
     "rewardPieceId": "gibson_lp_goldtop",
     "color": "#B026FF",
-    "audioPath": "res://assets/audio/songs/master_of_puppets.ogg",
-    "backingPath": "res://assets/audio/songs/master_of_puppets.ogg",
+    "audioPath": "res://assets/audio/songs/master_of_puppets_full.ogg",
+    "backingPath": "res://assets/audio/songs/master_of_puppets_full.ogg",
+    "fullAudioPath": "res://assets/audio/songs/master_of_puppets_full.ogg",
+    "shortAudioPath": "res://assets/audio/songs/master_of_puppets_short.ogg",
     "leadPath": "",
     "sourceFile": "song_05_master_puppets.mp3",
-    "oggBytes": 962474
+    "oggBytes": 5922945,
+    "shortOggBytes": 1247469
   },
   {
     "songId": "through_the_fire",
@@ -170,10 +260,20 @@
     "artist": "DragonForce",
     "subtitle": "Speed Metal · la prueba definitiva de velocidad",
     "bpm": 200.0,
+    "shortBpm": 200.0,
     "bars": 0,
-    "duration": 65.0,
-    "loopDuration": 65.0,
+    "duration": 300.0,
+    "loopDuration": 300.0,
+    "fullDuration": 300.0,
+    "shortDuration": 65.0,
     "fullSong": true,
+    "modes": [
+      "full",
+      "short"
+    ],
+    "defaultMode": "full",
+    "firstSound": 0.22,
+    "fullStart": 0.0,
     "genreTag": "Speed Metal",
     "unlockLevel": 5,
     "unlockCost": 1200,
@@ -185,16 +285,24 @@
     ],
     "defaultDifficulty": "normal",
     "starThresholds": [
-      13104,
-      29952,
-      48672
+      54499,
+      124570,
+      202426
+    ],
+    "shortStarThresholds": [
+      11827,
+      27034,
+      43930
     ],
     "rewardPieceId": "fender_strat_stage",
     "color": "#FF3D00",
-    "audioPath": "res://assets/audio/songs/through_the_fire.ogg",
-    "backingPath": "res://assets/audio/songs/through_the_fire.ogg",
+    "audioPath": "res://assets/audio/songs/through_the_fire_full.ogg",
+    "backingPath": "res://assets/audio/songs/through_the_fire_full.ogg",
+    "fullAudioPath": "res://assets/audio/songs/through_the_fire_full.ogg",
+    "shortAudioPath": "res://assets/audio/songs/through_the_fire_short.ogg",
     "leadPath": "",
     "sourceFile": "song_06_through_fire.mp3",
-    "oggBytes": 819002
+    "oggBytes": 4933210,
+    "shortOggBytes": 1079711
   }
 ]

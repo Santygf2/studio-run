@@ -17,6 +17,8 @@ const RECEPTOR_Z := 2.4
 const SPAWN_Z := -25.0
 const TRAVEL_SECONDS := 2.25
 const NOTE_POOL_SIZE := 56
+const RECEPTOR_KEYS := ["A", "S", "J", "K"]
+const SUSTAIN_MIN_SECONDS := 0.35
 
 const BASE_CAMERA_POSITION := Vector3(0.0, 5.4, 11.2)
 const CAMERA_TARGET := Vector3(0.0, 0.0, -7.0)
@@ -83,6 +85,20 @@ var _menu_mode := false
 var _overdrive_was_active := false
 const SHOWCASE_POSITION := Vector3(-4.25, 2.6, 0.6)
 
+## Two-handed A/S/J/K receptors, held sustains, cinematic menu and PostRun
+## celebration state.
+var _held_lanes: Array = [false, false, false, false]
+var _sustain_lanes: Array = [false, false, false, false]
+var _receptor_core_materials: Array[StandardMaterial3D] = []
+var _sustain_material: StandardMaterial3D
+var _spotlights: Array[Dictionary] = []
+var _showcase_rays: Array[MeshInstance3D] = []
+var _holo_rings: Array[MeshInstance3D] = []
+var _celebration_emitters: Array[CPUParticles3D] = []
+var _celebration_stars := -1
+var _celebration_active := false
+const MENU_ORBIT_RADIUS := 11.4
+
 
 func configure(piece: Dictionary, song: Dictionary, difficulty: String = "normal") -> void:
 	_piece = piece.duplicate(true)
@@ -101,11 +117,13 @@ func _ready() -> void:
 	_build_floor_and_rails()
 	_build_amps()
 	_build_lasers()
+	_build_spotlights()
 	_build_showcase()
 	_build_dust()
 	_build_gpu_embers()
 	_build_receptors()
 	_build_note_pool()
+	_build_celebration_fx()
 	_apply_web_gpu_profile()
 	_built = true
 
@@ -225,6 +243,111 @@ func get_receptor_pillar_count() -> int:
 	return count
 
 
+## Physical key printed on the metallic plate under each receptor.
+func get_receptor_key_label(lane: int) -> String:
+	if lane < 0 or lane >= RECEPTOR_KEYS.size():
+		return ""
+	return RECEPTOR_KEYS[lane]
+
+
+func get_receptor_label_count() -> int:
+	var count := 0
+	for receptor: Dictionary in _receptors:
+		if receptor.get("key_label") != null:
+			count += 1
+	return count
+
+
+func get_receptor_core_count() -> int:
+	var count := 0
+	for receptor: Dictionary in _receptors:
+		if receptor.get("core") != null:
+			count += 1
+	return count
+
+
+## Continuous sustain spark jet + electric arc per lane (2 FX x 4 lanes).
+func get_sustain_fx_count() -> int:
+	var count := 0
+	for receptor: Dictionary in _receptors:
+		if receptor.get("sustain_sparks") != null:
+			count += 1
+		if receptor.get("arc") != null:
+			count += 1
+	return count
+
+
+func get_spotlight_count() -> int:
+	return _spotlights.size()
+
+
+func get_showcase_ray_count() -> int:
+	return _showcase_rays.size()
+
+
+func is_sustain_lane_active(lane: int) -> bool:
+	if lane < 0 or lane >= _sustain_lanes.size():
+		return false
+	return bool(_sustain_lanes[lane])
+
+
+## Called by FretboardView while a held sustain is scoring; drives the red-hot
+## tail, the vertical spark jet and the electric arcs.
+func set_sustain_lane(lane: int, active: bool) -> void:
+	if lane < 0 or lane >= _sustain_lanes.size():
+		return
+	_sustain_lanes[lane] = active
+	if lane < _receptors.size():
+		var receptor: Dictionary = _receptors[lane]
+		var sparks := receptor.get("sustain_sparks") as CPUParticles3D
+		if sparks != null:
+			sparks.emitting = active
+		var arc := receptor.get("arc") as MeshInstance3D
+		if arc != null:
+			arc.visible = active
+
+
+func stop_sustain(lane: int) -> void:
+	set_sustain_lane(lane, false)
+
+
+## PostRun celebration: stars >= 1 fires golden fireworks, 0 turns the arena
+## cold and blue. -1 clears the celebration (live gameplay).
+func set_celebration(stars: int) -> void:
+	_celebration_stars = stars
+	_celebration_active = stars >= 0
+	if not _celebration_active:
+		for emitter: CPUParticles3D in _celebration_emitters:
+			emitter.emitting = false
+		_apply_environment_mood(_beat_pulse)
+		return
+	set_menu_mode(true)
+	var golden := stars >= 1
+	for emitter: CPUParticles3D in _celebration_emitters:
+		emitter.emitting = golden
+		if golden:
+			emitter.restart()
+	for laser: Dictionary in _lasers:
+		var material := laser.get("material") as StandardMaterial3D
+		if material != null:
+			material.albedo_color = Color(
+				ThemeFactoryScript.GOLD if golden else Color("#4D7BFF"), 0.24
+			)
+	_apply_environment_mood(_beat_pulse)
+
+
+func get_celebration_stars() -> int:
+	return _celebration_stars
+
+
+func is_celebration_active() -> bool:
+	return _celebration_active
+
+
+func get_celebration_emitter_count() -> int:
+	return _celebration_emitters.size()
+
+
 func get_spectrum_bands() -> Array:
 	return _spectrum
 
@@ -291,9 +414,21 @@ func update_state(delta: float, state: Dictionary) -> void:
 	_spectrum_energy = float(state.get("spectrum_energy", _spectrum_energy))
 	_showcase_kick = maxf(0.0, _showcase_kick - delta * 3.6)
 
+	# A sustain only burns while the player physically holds A/S/J/K.
+	var held_value: Variant = state.get("held_lanes", [])
+	for lane in range(LANE_COUNT):
+		_held_lanes[lane] = (held_value is Array and lane < (held_value as Array).size()
+			and bool((held_value as Array)[lane]))
+	var active_value: Variant = state.get("active_sustains", [])
+	for lane in range(LANE_COUNT):
+		var active_here := (active_value is Array
+			and lane < (active_value as Array).size()
+			and (active_value as Array)[lane] != null)
+		_sustain_lanes[lane] = active_here and bool(_held_lanes[lane])
+
 	_update_beat(previous_time, _run_time, delta)
 	_update_notes(float(state.get("run_time", _run_time)), state.get("active_sustains", []))
-	_update_receptors(state)
+	_update_receptors(state, delta)
 	_update_frets()
 	_update_environment_pulse()
 	_update_camera()
@@ -312,6 +447,15 @@ func trigger_hit(lane: int, judgment: String = "PERFECT") -> void:
 	if lane < _receptors.size():
 		var receptor: Dictionary = _receptors[lane]
 		receptor["flash"] = 1.0
+		receptor["press"] = 1.0
+		var press_ring := receptor.get("press_ring") as MeshInstance3D
+		if press_ring != null:
+			press_ring.visible = true
+			press_ring.scale = Vector3.ONE
+		var press_sparks := receptor.get("press_sparks") as CPUParticles3D
+		if press_sparks != null:
+			press_sparks.restart()
+			press_sparks.emitting = true
 		if judgment == "CHORD":
 			shake(0.22)
 			_showcase_kick = 1.0
@@ -324,7 +468,12 @@ func trigger_miss(lane: int) -> void:
 	if lane < 0 or lane >= LANE_COUNT:
 		return
 	if lane < _receptors.size():
-		(_receptors[lane] as Dictionary)["flash"] = 0.45
+		var receptor: Dictionary = _receptors[lane]
+		receptor["flash"] = 0.45
+		receptor["press"] = 0.0
+		var press_ring := receptor.get("press_ring") as MeshInstance3D
+		if press_ring != null:
+			press_ring.visible = false
 
 
 func shake(amount: float) -> void:
@@ -382,6 +531,19 @@ func _build_lane_materials() -> void:
 
 	_metal_ring_material = _make_metal(Color("#D9E4FF"), 0.55, 0.16)
 	_core_material = _make_unshaded(Color("#FFFFFF"))
+	_sustain_material = _make_additive(Color("#FF3B18", 0.95))
+	_sustain_material.emission_enabled = true
+	_sustain_material.emission = Color("#FF2A0A")
+	_sustain_material.emission_energy_multiplier = 2.6
+
+	_receptor_core_materials.clear()
+	for lane in range(LANE_COUNT):
+		var lane_color: Color = ThemeFactoryScript.LANE_COLORS[lane]
+		var core := _make_unshaded(lane_color)
+		core.emission_enabled = true
+		core.emission = lane_color
+		core.emission_energy_multiplier = 2.2
+		_receptor_core_materials.append(core)
 
 
 func _make_metal(color: Color, metallic: float, roughness: float) -> StandardMaterial3D:
@@ -749,6 +911,57 @@ func _build_lasers() -> void:
 		})
 
 
+## Four volumetric spotlights washing the concert floor. The cone meshes are
+## additive and flicker with the mix; the Hangar orbit camera sweeps through
+## their beams for the cinematic entrance shot.
+func _build_spotlights() -> void:
+	var colors := [
+		ThemeFactoryScript.NEON_CYAN,
+		ThemeFactoryScript.NEON_MAGENTA,
+		ThemeFactoryScript.GOLD,
+		ThemeFactoryScript.NEON_CYAN,
+	]
+	for index in range(4):
+		var pivot := Node3D.new()
+		pivot.position = Vector3(-5.4 + float(index) * 3.6, 7.2, -3.2)
+		pivot.rotation_degrees = Vector3(
+			-16.0 + float(index % 2) * 8.0,
+			-12.0 + float(index) * 8.0,
+			0.0
+		)
+		add_child(pivot)
+
+		var cone := MeshInstance3D.new()
+		var cone_mesh := CylinderMesh.new()
+		cone_mesh.top_radius = 0.08
+		cone_mesh.bottom_radius = 1.75
+		cone_mesh.height = 10.6
+		cone_mesh.radial_segments = 20
+		cone.mesh = cone_mesh
+		cone.position = Vector3(0.0, -5.2, 0.0)
+		var material := _make_additive(Color(colors[index], 0.10))
+		cone.material_override = material
+		cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pivot.add_child(cone)
+
+		var lens := MeshInstance3D.new()
+		var lens_mesh := SphereMesh.new()
+		lens_mesh.radius = 0.20
+		lens_mesh.height = 0.40
+		lens_mesh.radial_segments = 12
+		lens_mesh.rings = 6
+		lens.mesh = lens_mesh
+		lens.material_override = _lane_materials[index % LANE_COUNT]
+		pivot.add_child(lens)
+
+		_spotlights.append({
+			"pivot": pivot,
+			"material": material,
+			"base_color": colors[index],
+			"phase": float(index) * 1.3,
+		})
+
+
 ## Floating 3D medallion with the equipped guitar's real product texture.
 func _build_showcase() -> void:
 	_showcase_root = Node3D.new()
@@ -837,6 +1050,41 @@ func _build_showcase() -> void:
 	podium.material_override = podium_material
 	_showcase_root.add_child(podium)
 
+	# Holographic pedestal: four vertical light rays and two rotating rings
+	# that make the equipped guitar read as a projected concert trophy.
+	_showcase_rays.clear()
+	for index in range(4):
+		var angle := TAU * float(index) / 4.0
+		var ray := MeshInstance3D.new()
+		var ray_mesh := CylinderMesh.new()
+		ray_mesh.top_radius = 0.035
+		ray_mesh.bottom_radius = 0.19
+		ray_mesh.height = 3.6
+		ray_mesh.radial_segments = 10
+		ray.mesh = ray_mesh
+		ray.position = Vector3(
+			cos(angle) * 1.05, -0.05, sin(angle) * 1.05 + 0.15
+		)
+		var ray_material := _make_additive(Color(rarity_color, 0.24))
+		ray.material_override = ray_material
+		ray.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_showcase_root.add_child(ray)
+		_showcase_rays.append(ray)
+
+	_holo_rings.clear()
+	for index in range(2):
+		var ring := MeshInstance3D.new()
+		var ring_mesh := TorusMesh.new()
+		ring_mesh.inner_radius = 1.24 + float(index) * 0.22
+		ring_mesh.outer_radius = 1.32 + float(index) * 0.22
+		ring_mesh.rings = 32
+		ring_mesh.ring_segments = 8
+		ring.mesh = ring_mesh
+		ring.position = Vector3(0.0, -1.55 + float(index) * 0.08, 0.15)
+		ring.material_override = _make_additive(Color(rarity_color, 0.35))
+		_showcase_root.add_child(ring)
+		_holo_rings.append(ring)
+
 
 ## GPU embers for the surreal arena. One shared emitter keeps the Web export
 ## light; per-lane GPU bursts are added by _build_receptors().
@@ -867,6 +1115,39 @@ func _build_gpu_embers() -> void:
 	_gpu_ember.material_override = _make_additive(Color(0.55, 0.9, 1.0, 0.55))
 	add_child(_gpu_ember)
 	_gpu_ember.emitting = true
+
+
+## Golden PostRun fireworks. One emitter per side plus a sky-wide confetti
+## fall; they stay off during live gameplay and are switched by
+## set_celebration().
+func _build_celebration_fx() -> void:
+	_celebration_emitters.clear()
+	for index in range(3):
+		var emitter := CPUParticles3D.new()
+		emitter.name = "CelebrationFirework%d" % index
+		emitter.emitting = false
+		emitter.one_shot = false
+		emitter.amount = _particle_amount(42)
+		emitter.lifetime = 1.8
+		emitter.randomness = 0.8
+		emitter.position = Vector3(-5.5 + float(index) * 5.5, 5.4, -6.5)
+		emitter.direction = Vector3(0.0, 1.0, 0.0)
+		emitter.spread = 55.0
+		emitter.initial_velocity_min = 2.4
+		emitter.initial_velocity_max = 7.8
+		emitter.gravity = Vector3(0.0, -4.2, 0.0)
+		emitter.scale_amount_min = 0.6
+		emitter.scale_amount_max = 1.8
+		emitter.color = ThemeFactoryScript.GOLD
+		var spark := SphereMesh.new()
+		spark.radius = 0.05
+		spark.height = 0.10
+		spark.radial_segments = 6
+		spark.rings = 3
+		emitter.mesh = spark
+		emitter.material_override = _make_additive(Color(ThemeFactoryScript.GOLD, 0.95))
+		add_child(emitter)
+		_celebration_emitters.append(emitter)
 
 
 func _build_dust() -> void:
@@ -934,6 +1215,135 @@ func _build_receptors() -> void:
 		ring.position = Vector3(0.0, -0.14, 0.0)
 		ring.material_override = _lane_materials[lane]
 		root.add_child(ring)
+
+		# Chrome bevel + polished rim (mechanical receptor housing).
+		var bevel := MeshInstance3D.new()
+		var bevel_mesh := CylinderMesh.new()
+		bevel_mesh.top_radius = 0.34
+		bevel_mesh.bottom_radius = 0.50
+		bevel_mesh.height = 0.09
+		bevel_mesh.radial_segments = 28
+		bevel.mesh = bevel_mesh
+		bevel.position = Vector3(0.0, -0.18, 0.0)
+		var bevel_material := _make_metal(Color("#D9E4FF"), 1.0, 0.10)
+		bevel_material.emission_enabled = true
+		bevel_material.emission = color
+		bevel_material.emission_energy_multiplier = 0.32
+		bevel.material_override = bevel_material
+		root.add_child(bevel)
+
+		var chrome_ring := MeshInstance3D.new()
+		var chrome_mesh := TorusMesh.new()
+		chrome_mesh.inner_radius = 0.42
+		chrome_mesh.outer_radius = 0.52
+		chrome_mesh.rings = 28
+		chrome_mesh.ring_segments = 10
+		chrome_ring.mesh = chrome_mesh
+		chrome_ring.position = Vector3(0.0, -0.12, 0.0)
+		chrome_ring.material_override = _make_metal(Color("#EAF1FF"), 1.0, 0.08)
+		root.add_child(chrome_ring)
+
+		# Pulsing neon core: the gem dies into this light when pressed.
+		var core := MeshInstance3D.new()
+		var core_mesh := CylinderMesh.new()
+		core_mesh.top_radius = 0.22
+		core_mesh.bottom_radius = 0.18
+		core_mesh.height = 0.06
+		core_mesh.radial_segments = 24
+		core.mesh = core_mesh
+		core.position = Vector3(0.0, -0.04, 0.0)
+		core.material_override = _receptor_core_materials[lane]
+		root.add_child(core)
+
+		# Expansive ring fired by the key press.
+		var press_ring := MeshInstance3D.new()
+		var press_mesh := TorusMesh.new()
+		press_mesh.inner_radius = 0.26
+		press_mesh.outer_radius = 0.31
+		press_mesh.rings = 24
+		press_mesh.ring_segments = 8
+		press_ring.mesh = press_mesh
+		press_ring.position = Vector3(0.0, -0.05, 0.0)
+		var press_material := _make_additive(Color(1.0, 1.0, 1.0, 0.0))
+		press_ring.material_override = press_material
+		press_ring.visible = false
+		root.add_child(press_ring)
+
+		# Illuminated metallic key plate under the receptor.
+		var key_label := Label3D.new()
+		key_label.name = "KeyPlate%s" % RECEPTOR_KEYS[lane]
+		key_label.text = RECEPTOR_KEYS[lane]
+		key_label.font_size = 112
+		key_label.pixel_size = 0.0042
+		key_label.outline_size = 26
+		key_label.outline_modulate = Color(ThemeFactoryScript.BG, 0.95)
+		key_label.modulate = color
+		key_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		key_label.position = Vector3(0.0, -0.26, 0.46)
+		root.add_child(key_label)
+
+		# Continuous vertically-fired sparks + electric arc used by sustains.
+		var sustain_sparks := CPUParticles3D.new()
+		sustain_sparks.emitting = false
+		sustain_sparks.amount = _particle_amount(22)
+		sustain_sparks.lifetime = 0.42
+		sustain_sparks.explosiveness = 0.0
+		sustain_sparks.randomness = 0.55
+		sustain_sparks.direction = Vector3(0.0, 1.0, 0.0)
+		sustain_sparks.spread = 16.0
+		sustain_sparks.initial_velocity_min = 2.6
+		sustain_sparks.initial_velocity_max = 6.8
+		sustain_sparks.gravity = Vector3(0.0, -6.0, 0.0)
+		sustain_sparks.scale_amount_min = 0.5
+		sustain_sparks.scale_amount_max = 1.5
+		sustain_sparks.color = ThemeFactoryScript.OVERDRIVE_FLAME
+		var jet_spark := SphereMesh.new()
+		jet_spark.radius = 0.042
+		jet_spark.height = 0.084
+		jet_spark.radial_segments = 6
+		jet_spark.rings = 3
+		sustain_sparks.mesh = jet_spark
+		sustain_sparks.material_override = _make_additive(
+			Color(ThemeFactoryScript.OVERDRIVE_FLAME, 0.95)
+		)
+		sustain_sparks.position = Vector3(0.0, 0.06, 0.0)
+		root.add_child(sustain_sparks)
+
+		# One-shot vertical spark column fired when the key sinks.
+		var press_sparks := CPUParticles3D.new()
+		press_sparks.one_shot = true
+		press_sparks.emitting = false
+		press_sparks.amount = _particle_amount(16)
+		press_sparks.lifetime = 0.34
+		press_sparks.explosiveness = 1.0
+		press_sparks.randomness = 0.5
+		press_sparks.direction = Vector3(0.0, 1.0, 0.0)
+		press_sparks.spread = 8.0
+		press_sparks.initial_velocity_min = 2.4
+		press_sparks.initial_velocity_max = 5.6
+		press_sparks.gravity = Vector3(0.0, -7.0, 0.0)
+		press_sparks.scale_amount_min = 0.5
+		press_sparks.scale_amount_max = 1.4
+		press_sparks.color = color
+		var press_spark_mesh := SphereMesh.new()
+		press_spark_mesh.radius = 0.038
+		press_spark_mesh.height = 0.076
+		press_spark_mesh.radial_segments = 6
+		press_spark_mesh.rings = 3
+		press_sparks.mesh = press_spark_mesh
+		press_sparks.material_override = _make_additive(Color(color, 0.95))
+		press_sparks.position = Vector3(0.0, 0.04, 0.0)
+		root.add_child(press_sparks)
+
+		var arc := MeshInstance3D.new()
+		var arc_mesh := BoxMesh.new()
+		arc_mesh.size = Vector3(0.045, 0.045, 0.62)
+		arc.mesh = arc_mesh
+		arc.position = Vector3(0.0, 0.20, 0.30)
+		arc.rotation_degrees = Vector3(38.0, 0.0, 0.0)
+		arc.material_override = _sustain_material
+		arc.visible = false
+		root.add_child(arc)
 
 		var burst := CPUParticles3D.new()
 		burst.one_shot = true
@@ -1037,6 +1447,18 @@ func _build_receptors() -> void:
 			"flames": flames,
 			"pillar": pillar,
 			"pillar_material": pillar_material,
+			"bevel": bevel,
+			"chrome_ring": chrome_ring,
+			"core": core,
+			"core_material": _receptor_core_materials[lane],
+			"press_ring": press_ring,
+			"press_material": press_material,
+			"press": 0.0,
+			"key_label": key_label,
+			"key_color": color,
+			"sustain_sparks": sustain_sparks,
+			"press_sparks": press_sparks,
+			"arc": arc,
 		})
 
 
@@ -1203,64 +1625,144 @@ func _update_notes(now_time: float, active_sustains: Variant) -> void:
 		else:
 			beam.visible = false
 
-		# Held sustain keeps glowing at the receptor.
+		# Held sustain keeps glowing at the receptor. While the key is held the
+		# tail burns red-hot (wider additive beam) and the receptor fires its
+		# continuous spark jet + electric arc.
 		if active_sustains is Array:
 			for held: Variant in active_sustains:
 				if is_same(held, note):
 					root.position = Vector3(x, LANE_Y + 0.02, RECEPTOR_Z)
 					beam.visible = true
-					beam.material_override = _lane_beam_materials[lane]
+					var burning := bool(_sustain_lanes[lane])
+					beam.material_override = (
+						_sustain_material if burning else _lane_beam_materials[lane]
+					)
 					var hold_length := maxf(0.3, duration * (1.0 - clampf(delta, 0.0, duration) / duration))
 					beam.position = Vector3(0.0, -0.04, -hold_length * 0.5)
-					beam.scale = Vector3(1.0, 1.0, hold_length)
+					beam.scale = Vector3(
+						1.9 if burning else 1.0, 1.0, hold_length
+					)
+					ring.material_override = (
+						_sustain_material if burning else _metal_ring_material
+					)
 					break
 
 		halo.material_override = _lane_halo_materials[lane]
 		halo.scale = Vector3(1.5 + 0.35 * _beat_pulse, 1.0, 1.5 + 0.35 * _beat_pulse)
 
 
-func _update_receptors(state: Dictionary) -> void:
+func _update_receptors(state: Dictionary, delta: float) -> void:
 	var held_lanes: Variant = state.get("held_lanes", [])
 	var lane_flash: Variant = state.get("lane_flash", [])
 	for lane in range(_receptors.size()):
 		var receptor: Dictionary = _receptors[lane]
 		var root := receptor["root"] as Node3D
 		var flash := float(receptor.get("flash", 0.0))
-		flash = maxf(0.0, flash - 0.06)
+		flash = maxf(0.0, flash - delta * 3.6)
 		receptor["flash"] = flash
 
 		var is_held := false
 		if held_lanes is Array and lane < (held_lanes as Array).size():
 			is_held = bool((held_lanes as Array)[lane])
-		var target_y := float(receptor["base_y"]) - (0.12 if is_held else 0.0)
+		var sustaining := bool(_sustain_lanes[lane])
+		var target_y := float(receptor["base_y"]) - (0.13 if (is_held or sustaining) else 0.0)
 		root.position.y = lerpf(root.position.y, target_y, 0.42)
 
+		var lane_color: Color = ThemeFactoryScript.LANE_COLORS[lane]
 		var ring := receptor["ring"] as MeshInstance3D
-		var scale := 1.0 + 0.22 * flash + 0.06 * _beat_pulse
+		var scale := 1.0 + 0.24 * flash + 0.06 * _beat_pulse
 		if is_held:
-			scale += 0.08
+			scale += 0.10
+		if sustaining:
+			scale += 0.12
 		ring.scale = Vector3(scale, 1.0, scale)
-		if _overdrive:
+		if sustaining:
+			ring.material_override = _sustain_material
+		elif _overdrive:
 			ring.material_override = _lane_materials[lane] if lane % 2 == 0 else _lane_materials[3]
 		else:
 			ring.material_override = _lane_materials[lane]
 
-		if _overdrive:
+		# Neon core pulses with the beat, the hit and the held sustain.
+		var core := receptor.get("core") as MeshInstance3D
+		var core_material := receptor.get("core_material") as StandardMaterial3D
+		if core != null:
+			var core_scale := 1.0 + 0.16 * _beat_pulse + 0.34 * flash
+			if sustaining:
+				core_scale += 0.18 + 0.10 * sin(_stage_time * 22.0)
+			core.scale = Vector3(core_scale, 1.0, core_scale)
+		if core_material != null:
+			core_material.albedo_color = (
+				Color("#FFD3A8") if sustaining else lane_color
+			)
+			core_material.emission = (
+				ThemeFactoryScript.OVERDRIVE_FLAME if sustaining else lane_color
+			)
+			core_material.emission_energy_multiplier = (
+				1.7 + 2.4 * flash + 0.8 * _beat_pulse
+				+ (2.6 + 1.0 * sin(_stage_time * 22.0) if sustaining else 0.0)
+			)
+
+		# Expanding press ring: born on the hit, expands and fades quickly.
+		var press := maxf(0.0, float(receptor.get("press", 0.0)) - delta * 3.0)
+		receptor["press"] = press
+		var press_ring := receptor.get("press_ring") as MeshInstance3D
+		var press_material := receptor.get("press_material") as StandardMaterial3D
+		if press_ring != null:
+			press_ring.visible = press > 0.015
+			if press_ring.visible:
+				var press_scale := 1.0 + (1.0 - press) * 2.6
+				press_ring.scale = Vector3(press_scale, 1.0, press_scale)
+		if press_material != null:
+			press_material.albedo_color = Color(
+				Color("#FFFFFF").lerp(ThemeFactoryScript.GOLD, 1.0 - press),
+				0.75 * press
+			)
+
+		# Illuminated metallic A / S / J / K plate.
+		var key_label := receptor.get("key_label") as Label3D
+		if key_label != null:
+			var glow := clampf(0.55 + 0.45 * flash + (0.5 if sustaining else 0.0), 0.0, 1.6)
+			key_label.modulate = lane_color.lerp(Color("#FFFFFF"), 0.25 + 0.45 * flash)
+			key_label.modulate.a = glow
+			var label_scale := 1.0 + 0.18 * flash + 0.05 * _beat_pulse
+			key_label.scale = Vector3(label_scale, label_scale, label_scale)
+
+		# Sustained hold: continuous vertical spark jet + electric arc.
+		var sustain_sparks := receptor.get("sustain_sparks") as CPUParticles3D
+		if sustain_sparks != null:
+			if sustain_sparks.emitting != sustaining:
+				sustain_sparks.emitting = sustaining
+		var arc := receptor.get("arc") as MeshInstance3D
+		if arc != null:
+			arc.visible = sustaining
+			if sustaining:
+				var flicker := 0.5 + 0.5 * sin(_stage_time * 47.0 + float(lane) * 1.7)
+				arc.scale = Vector3(
+					0.7 + 0.9 * flicker, 0.7 + 0.9 * flicker, 0.55 + 1.45 * flicker
+				)
+				arc.rotation_degrees = Vector3(
+					32.0 + 18.0 * flicker, 0.0, -12.0 + 24.0 * flicker
+				)
+
+		if _overdrive or sustaining:
 			receptor["flames"].emitting = true
 
 		var pillar := receptor.get("pillar") as MeshInstance3D
 		var pillar_material := receptor.get("pillar_material") as StandardMaterial3D
 		if pillar != null and pillar_material != null:
-			var lane_color: Color = ThemeFactoryScript.LANE_COLORS[lane]
-			pillar.visible = flash > 0.02
+			var pillar_boost := maxf(flash, 1.0 if sustaining else 0.0)
+			pillar.visible = pillar_boost > 0.02
 			pillar.scale = Vector3(
-				0.65 + 0.55 * flash, 0.6 + 0.8 * flash, 0.65 + 0.55 * flash
+				0.65 + 0.55 * pillar_boost, 0.6 + 0.8 * pillar_boost,
+				0.65 + 0.55 * pillar_boost
 			)
 			var pillar_color := (
-				ThemeFactoryScript.OVERDRIVE_GOLD if _overdrive else lane_color
+				ThemeFactoryScript.OVERDRIVE_FLAME if sustaining
+				else (ThemeFactoryScript.OVERDRIVE_GOLD if _overdrive else lane_color)
 			)
 			pillar_material.albedo_color = Color(
-				pillar_color, 0.10 + 0.68 * flash
+				pillar_color, 0.10 + 0.68 * pillar_boost
 			)
 
 
@@ -1349,6 +1851,28 @@ func _update_environment_pulse() -> void:
 				laser["base_color"], 0.12 + 0.16 * audio_pulse + 0.06 * mid_high
 			)
 
+	for index in range(_spotlights.size()):
+		var spotlight: Dictionary = _spotlights[index]
+		var pivot := spotlight["pivot"] as Node3D
+		var phase := float(spotlight["phase"])
+		pivot.rotation_degrees = Vector3(
+			-14.0 + 7.0 * sin(_stage_time * 0.6 + phase),
+			-12.0 + float(index) * 8.0 + 14.0 * sin(_stage_time * 0.4 + phase),
+			0.0
+		)
+		var spot_material := spotlight["material"] as StandardMaterial3D
+		if spot_material != null:
+			var spot_color: Color = spotlight["base_color"]
+			if _celebration_active:
+				spot_color = (
+					ThemeFactoryScript.GOLD if _celebration_stars >= 1
+					else Color("#4D7BFF")
+				)
+			spot_material.albedo_color = Color(
+				spot_color,
+				0.07 + 0.07 * audio_pulse + 0.04 * sin(_stage_time * 3.0 + phase)
+			)
+
 	for lane in range(mini(_strings.size(), LANE_COUNT)):
 		var string := _strings[lane]
 		var vibrate := 0.0
@@ -1362,15 +1886,37 @@ func _update_environment_pulse() -> void:
 		_showcase_root.position = SHOWCASE_POSITION + Vector3(
 			0.0, breathing + 0.16 * _showcase_kick, 0.0
 		)
-		_showcase_root.rotation_degrees = Vector3(
-			-4.0 + 3.0 * sin(_stage_time * 0.7),
-			24.0 + 3.5 * sin(_stage_time * 0.9),
-			2.0 + 2.0 * _showcase_kick
-		)
+		if _menu_mode:
+			# Hangar / PostRun: the trophy guitar turns on its holographic
+			# pedestal like a showroom turntable.
+			_showcase_root.rotation_degrees = Vector3(
+				-2.0 + 2.5 * sin(_stage_time * 0.5),
+				_stage_time * 26.0,
+				1.0 + 1.5 * sin(_stage_time * 0.8)
+			)
+		else:
+			_showcase_root.rotation_degrees = Vector3(
+				-4.0 + 3.0 * sin(_stage_time * 0.7),
+				24.0 + 3.5 * sin(_stage_time * 0.9),
+				2.0 + 2.0 * _showcase_kick
+			)
 		var showcase_scale := 0.82 * (
 			1.0 + 0.035 * _showcase_kick + 0.018 * bass
 		)
 		_showcase_root.scale = Vector3.ONE * showcase_scale
+	for index in range(_showcase_rays.size()):
+		var ray := _showcase_rays[index]
+		var ray_pulse := 0.18 + 0.16 * sin(_stage_time * 2.2 + float(index) * 1.3)
+		if ray.material_override is StandardMaterial3D:
+			var ray_material := ray.material_override as StandardMaterial3D
+			var ray_base: Color = ThemeFactoryScript.rarity_color(
+				str(_piece.get("rarity", "COMMON"))
+			)
+			ray_material.albedo_color = Color(ray_base, ray_pulse)
+		ray.scale = Vector3(1.0, 0.85 + 0.25 * _beat_pulse, 1.0)
+	for index in range(_holo_rings.size()):
+		var holo := _holo_rings[index]
+		holo.rotation.y = _stage_time * (0.7 + 0.25 * float(index))
 	if _showcase_aura != null:
 		_showcase_aura.rotation.z = _stage_time * 0.9
 		_showcase_aura.rotation.x = sin(_stage_time * 0.6) * 0.25
@@ -1389,6 +1935,22 @@ func _update_environment_pulse() -> void:
 ## gold/cyan light show. Also pulsing fog density with the mix.
 func _apply_environment_mood(pulse: float) -> void:
 	if _environment == null:
+		return
+	if _celebration_active:
+		if _celebration_stars >= 1:
+			# Golden victory arena: fireworks, warm wash and dense sparks.
+			_environment.background_color = Color("#1A1204")
+			_environment.ambient_light_color = Color("#FFD36A")
+			_environment.ambient_light_energy = 1.15 + 0.30 * pulse
+			_environment.fog_light_color = Color("#2A1A05")
+			_environment.fog_density = 0.014
+		else:
+			# Failed run: cold dramatic blue, no fireworks.
+			_environment.background_color = Color("#04081A")
+			_environment.ambient_light_color = Color("#3C5C96")
+			_environment.ambient_light_energy = 0.85 + 0.15 * pulse
+			_environment.fog_light_color = Color("#08122E")
+			_environment.fog_density = 0.016
 		return
 	if _overdrive:
 		var hot := Color("#1A0F05").lerp(Color("#071B22"), 0.35 + 0.25 * sin(_stage_time * 2.0))
@@ -1416,6 +1978,20 @@ func pulse_mix(a: float, b: float) -> float:
 func _update_camera() -> void:
 	if _camera == null:
 		return
+	if _menu_mode:
+		# Slow cinematic dolly orbiting the concert set (Hangar + PostRun).
+		var center := Vector3(-0.6, 1.1, -1.6)
+		var orbit := _stage_time * 0.17
+		var orbit_height := 4.6 + 0.45 * sin(_stage_time * 0.55)
+		var orbit_position := center + Vector3(
+			sin(orbit) * MENU_ORBIT_RADIUS,
+			orbit_height,
+			cos(orbit) * MENU_ORBIT_RADIUS
+		)
+		_camera.position = orbit_position
+		_camera.look_at(center + Vector3(0.0, 0.55, 0.0), Vector3.UP)
+		_camera.fov = lerpf(_camera.fov, 52.0, 0.06)
+		return
 	var offset := Vector3(
 		sin(_stage_time * 53.0) * _shake,
 		cos(_stage_time * 41.0) * _shake * 0.7,
@@ -1423,11 +1999,7 @@ func _update_camera() -> void:
 	)
 	_camera.position = BASE_CAMERA_POSITION + offset
 	_camera.look_at(CAMERA_TARGET + offset * 0.25, Vector3.UP)
-	var target_fov := 58.0
-	if _overdrive:
-		target_fov = 64.0
-	elif _menu_mode:
-		target_fov = 52.0
+	var target_fov := 64.0 if _overdrive else 58.0
 	_camera.fov = lerpf(_camera.fov, target_fov, 0.08)
 
 

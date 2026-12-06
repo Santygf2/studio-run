@@ -1,0 +1,494 @@
+{
+ "format": "studio-run-beatmap-v3",
+ "songId": "master_of_puppets",
+ "title": "Master of Puppets",
+ "artist": "Metallica",
+ "mode": "short",
+ "difficulty": "easy",
+ "bpm": 212.0,
+ "duration": 65.0,
+ "loopDuration": 65.0,
+ "fullSong": true,
+ "warmupSeconds": 18.0,
+ "warmupMinDensity": 0.35,
+ "noChordsBefore": 12.0,
+ "laneBands": [
+  "graves",
+  "medios-graves",
+  "medios-agudos",
+  "agudos"
+ ],
+ "noteCount": 94,
+ "notes": [
+  {
+   "time": 2.357,
+   "lane": 2,
+   "duration": 0.743
+  },
+  {
+   "time": 3.216,
+   "lane": 2,
+   "duration": 1.057
+  },
+  {
+   "time": 4.389,
+   "lane": 2,
+   "duration": 2.485
+  },
+  {
+   "time": 5.271,
+   "lane": 3,
+   "duration": 1.602
+  },
+  {
+   "time": 6.165,
+   "lane": 1,
+   "duration": 2.194
+  },
+  {
+   "time": 6.989,
+   "lane": 3,
+   "duration": 2.485
+  },
+  {
+   "time": 7.291,
+   "lane": 2,
+   "duration": 2.485
+  },
+  {
+   "time": 8.475,
+   "lane": 1,
+   "duration": 2.485
+  },
+  {
+   "time": 10.182,
+   "lane": 2,
+   "duration": 1.184
+  },
+  {
+   "time": 11.482,
+   "lane": 2,
+   "duration": 2.043
+  },
+  {
+   "time": 12.202,
+   "lane": 1,
+   "duration": 2.485
+  },
+  {
+   "time": 13.642,
+   "lane": 2,
+   "duration": 1.033
+  },
+  {
+   "time": 14.222,
+   "lane": 3,
+   "duration": 1.033
+  },
+  {
+   "time": 14.791,
+   "lane": 2,
+   "duration": 2.485
+  },
+  {
+   "time": 15.372,
+   "lane": 3,
+   "duration": 1.614
+  },
+  {
+   "time": 15.94,
+   "lane": 0,
+   "duration": 0.464
+  },
+  {
+   "time": 16.521,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 16.811,
+   "lane": 0,
+   "duration": 2.485
+  },
+  {
+   "time": 17.101,
+   "lane": 3,
+   "duration": 2.485
+  },
+  {
+   "time": 17.67,
+   "lane": 1,
+   "duration": 1.033
+  },
+  {
+   "time": 18.239,
+   "lane": 2,
+   "duration": 1.022
+  },
+  {
+   "time": 18.82,
+   "lane": 1,
+   "duration": 2.485
+  },
+  {
+   "time": 19.377,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 19.946,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 20.666,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 22.442,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 22.732,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 23.29,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 23.87,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 24.439,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 24.996,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 25.821,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 26.947,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 27.516,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 27.818,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 28.386,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 28.816,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 29.246,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 29.814,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 30.395,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 30.883,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 31.475,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 32.055,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 32.624,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 33.495,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 34.191,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 34.783,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 35.143,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 35.712,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 36.014,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 36.862,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 37.895,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 38.301,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 38.592,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 38.882,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 39.393,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 39.695,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 41.146,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 41.738,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 42.295,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 43.654,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 43.955,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 45.116,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 45.685,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 46.544,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 47.415,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 47.903,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 48.495,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 48.785,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 49.075,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 49.667,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 50.248,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 50.817,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 51.409,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 51.85,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 52.175,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 52.5,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 53.22,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 53.661,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 54.23,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 54.822,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 55.38,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 56.483,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 57.063,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 57.632,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 57.922,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 58.77,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 60.209,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 61.057,
+   "lane": 3,
+   "duration": 0.0
+  },
+  {
+   "time": 61.649,
+   "lane": 0,
+   "duration": 0.0
+  },
+  {
+   "time": 62.485,
+   "lane": 2,
+   "duration": 0.0
+  },
+  {
+   "time": 63.065,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 63.356,
+   "lane": 1,
+   "duration": 0.0
+  },
+  {
+   "time": 64.168,
+   "lane": 2,
+   "duration": 0.0
+  }
+ ]
+}
