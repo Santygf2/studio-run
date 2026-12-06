@@ -137,7 +137,7 @@ func _test_pieces_catalog() -> void:
 	if not parsed is Array:
 		return
 	var pieces: Array = parsed
-	_eq(pieces.size(), 12, "exactly 12 guitars")
+	_eq(pieces.size(), 10, "exactly 10 exotic guitars")
 	var seen := {}
 	for item: Variant in pieces:
 		if not item is Dictionary:
@@ -148,17 +148,14 @@ func _test_pieces_catalog() -> void:
 		_check(not piece_id.is_empty(), "piece has an id")
 		_check(not seen.has(piece_id), "%s id is unique" % piece_id)
 		seen[piece_id] = true
-		_eq(str(piece.get("instrumentCategory", "")), "guitar",
-			"%s is a guitar" % piece_id)
-		_check(not str(piece.get("productSlug", "")).is_empty(),
-			"%s has a real productSlug" % piece_id)
-		var image_path := str(piece.get("imagePath", ""))
-		_check(FileAccess.file_exists(image_path),
-			"%s thumbnail exists" % piece_id)
-		var stem_path := str(piece.get("stemPath", ""))
-		_check(stem_path.begins_with("res://assets/audio/songs/")
-			and FileAccess.file_exists(stem_path),
-			"%s preview stem exists" % piece_id)
+		_check(not str(piece.get("shape", "")).is_empty(),
+			"%s has vector shape" % piece_id)
+		_check(piece.has("priceCoins") and int(piece.get("priceCoins", -1)) >= 0,
+			"%s has valid priceCoins" % piece_id)
+		_check(not str(piece.get("perk", "")).is_empty(),
+			"%s has perk prepared" % piece_id)
+		var gs_free := GameStateScript.new()
+		gs_free.free()
 
 
 func _test_songs_catalog() -> void:
@@ -473,7 +470,7 @@ func _test_stage3d_standalone() -> void:
 	stage.set_overdrive(true)
 	var colors: Dictionary = stage.get_stage_colors()
 	_check(bool(colors.get("overdrive", false)), "overdrive lighting state")
-	_eq((colors.get("rail") as Color), Color("#FFE600"), "overdrive rails turn gold")
+	_eq((colors.get("rail") as Color), Color("#FFD600"), "overdrive rails turn gold")
 	stage.trigger_hit(0, "CHORD")
 	stage.update_state(0.016, {
 		"run_time": 1.0,
@@ -588,7 +585,11 @@ func _test_song_rewards_and_coupons() -> void:
 	_eq(int(worse.get("previousStars", 0)), 3, "previous stars reported")
 
 	for song_id: String in SONG_IDS:
+		_check(gs.is_song_unlocked(song_id), "%s is unlocked from start" % song_id)
 		gs.record_song_result(song_id, "hard", 90000, 3)
+	gs.add_coins(10000, false)
+	var buy_res := gs.buy_piece("dragon_carved_gold", false)
+	_check(bool(buy_res.get("ok", false)), "can buy exotic guitar with Coins")
 	_check(gs.pieces_collected.size() >= 7,
 		"six song rewards + starter are collected (%d)" % gs.pieces_collected.size())
 	_check(gs.unlocked_coupons.has("STUDIO-RARE-10"),
@@ -615,11 +616,11 @@ func _test_hangar_and_setlist(main: Variant, game_state: Variant) -> void:
 	if hangar.get_stage() != null:
 		_check(bool(hangar.get_stage().is_menu_mode()),
 			"Hangar stage runs in menu mode")
-	_eq(hangar.get_piece_count(), 12, "hangar catalog has 12 guitars")
-	_eq(hangar.get_piece_card_count(), 12, "carousel renders 12 guitar cards")
+	_eq(hangar.get_piece_count(), 10, "hangar catalog has 10 guitars")
+	_eq(hangar.get_piece_card_count(), 10, "carousel renders 10 guitar cards")
 	_eq(hangar.get_song_count(), 6, "setlist has 6 real songs")
 	_eq(hangar.get_song_card_count(), 6, "setlist renders 6 song cards")
-	_check(hangar.get_collection_text().contains("/12"), "collection header shows X/12")
+	_check(hangar.get_collection_text().contains("/10"), "collection header shows X/10")
 	_check(hangar.get_coins_text().contains("COINS"), "coins header is visible")
 
 	_check(hangar.select_piece(STARTER_PIECE_ID), "starter guitar is selectable")

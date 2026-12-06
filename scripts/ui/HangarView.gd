@@ -1,13 +1,12 @@
 class_name HangarView
 extends Control
 
-## Overdrive 3D Edition — panoramic 1280x720 Hangar + Setlist.
+## Overdrive 3D Edition — Vibrant AAA Arcade Hub (1280x720).
 ##
-## Left half: luminous podium with the oversized electric guitar, quick
-## selector, four 10-segment RPG bars with [+] upgrades, store link and coupons.
-## Right half: scrollable 12-song multi-genre setlist with genre tag, BPM,
-## difficulty buttons, vector star records and a big neon [TOCAR EN VIVO].
-## No Unicode stars/emoji are used anywhere: ratings are `VectorStar` nodes.
+## Designed to be energetic, colorful, and immediately playable:
+##   * Slim 52px Top Telemetry Bar (Level/XP, Coins, Guitars, Coupons).
+##   * Open 3D Concert Stage behind sleek rounded 3D-bevel cards (no wireframe clutter).
+##   * Bottom 58px Arcade Dock: [ JUGAR ] | [ GUITARRAS 3D ] | [ PERFIL & PREMIOS ].
 
 signal play_requested(song_id: String, difficulty: String, piece_id: String,
 	mode: String)
@@ -28,20 +27,31 @@ const DIFFICULTY_LABELS := {
 	"hard": "DIFÍCIL",
 	"expert": "EXPERTO",
 }
-const MODE_ORDER := ["full", "short"]
-const MODE_LABELS := {
-	"full": "MODO COMPLETO (Hasta 5 min)",
-	"short": "MODO RÁPIDO (~1 min)",
+const DIFFICULTY_COLORS := {
+	"easy": "#00F56B",
+	"normal": "#00E5FF",
+	"hard": "#FF8A00",
+	"expert": "#FF0055",
 }
+const MODE_ORDER := ["full", "short"]
 const MODE_SHORT_LABELS := {
-	"full": "COMPLETO",
-	"short": "RÁPIDO",
+	"full": "MODO COMPLETO",
+	"short": "MODO RÁPIDO",
 }
 
 const COUPON_DESCRIPTIONS := {
-	"STUDIO-RARE-10": "10% en una pieza RARE",
-	"STUDIO-LEGEND-15": "15% en una pieza LEGENDARY",
-	"STUDIO-HALF-20": "20% con 6/12 guitarras coleccionadas",
+	"STUDIO-RARE-10": "10% de descuento en una guitarra RARE",
+	"STUDIO-LEGEND-15": "15% de descuento en una guitarra LEGENDARY",
+	"STUDIO-HALF-20": "20% de descuento al coleccionar 5/10 guitarras",
+}
+
+const GENRE_COLORS := {
+	"Classic Rock": "#FF8A00",
+	"Hard Rock": "#FF0055",
+	"Heavy Metal": "#B026FF",
+	"Thrash Metal": "#00E5FF",
+	"Speed Metal": "#FFD600",
+	"Arena Rock": "#00F56B",
 }
 
 var _game_state: Node = null
@@ -50,11 +60,13 @@ var _pieces: Array = []
 var _songs: Array = []
 
 var _selected_piece_id := ""
+var _preview_piece_id := ""
 var _selected_song_id := ""
 var _selected_difficulty := "normal"
 var _selected_mode := "full"
-var _active_tab := "hangar"
+var _active_tab := "setlist"
 
+# Top HUD bar
 var _level_label: Label
 var _xp_label: Label
 var _xp_bar: ProgressBar
@@ -62,39 +74,53 @@ var _coins_label: Label
 var _collection_label: Label
 var _coupon_button: Button
 
-var _showcase_image: TextureRect
-var _showcase_name: Label
-var _showcase_meta: Label
-var _showcase_rarity: Label
-var _store_button: Button
+# Bottom Dock tabs
+var _tab_buttons: Dictionary = {}
 
-var _stats_coins: Label
-var _stat_effect_labels: Dictionary = {}
-var _stat_blocks: Dictionary = {}
-var _stat_buttons: Dictionary = {}
+# Tab containers
+var _play_tab_root: Control
+var _armory_tab_root: Control
+var _profile_tab_root: Control
 
-var _carousel: HBoxContainer
-var _carousel_count: Label
-
+# Tab 1: JUGAR (Setlist)
 var _setlist_box: VBoxContainer
 var _setlist_scroll: ScrollContainer
 var _song_star_rows: Dictionary = {}
 var _song_play_buttons: Dictionary = {}
-var _song_unlock_buttons: Dictionary = {}
 var _song_difficulty_buttons: Dictionary = {}
 var _song_panels: Dictionary = {}
 var _setlist_header: Label
+var _selected_song_title: Label
+var _selected_song_meta: Label
+var _selected_song_guitar: Label
 var _big_play_button: Button
 var _mode_buttons: Dictionary = {}
 var _global_difficulty_buttons: Dictionary = {}
-var _play_pulse_tween: Tween
+
+# Tab 2: GUITARRAS 3D (Open 3D Showroom)
+var _showcase_name: Label
+var _showcase_meta: Label
+var _showcase_rarity: Label
+var _showcase_summary: Label
+var _buy_piece_button: Button
+var _stats_coins: Label
+var _stat_effect_labels: Dictionary = {}
+var _stat_blocks: Dictionary = {}
+var _stat_buttons: Dictionary = {}
+var _carousel: HBoxContainer
+var _carousel_count: Label
+
+# Tab 3: PERFIL & PREMIOS
+var _profile_rank_label: Label
+var _profile_stats_label: Label
+var _profile_coupons_box: VBoxContainer
 
 var _feedback_label: Label
 var _coupon_modal: PanelContainer
 var _coupon_list: VBoxContainer
 var _notified_coupons: Array[String] = []
 
-## Living 3D concert behind the glass panels.
+## Living 3D concert & armory stage behind the HUD.
 var _stage: Node3D = null
 var _stage_viewport: SubViewport = null
 var _stage_container: SubViewportContainer = null
@@ -116,6 +142,7 @@ func _ready() -> void:
 	_snapshot_notified_coupons()
 	_build_stage_background()
 	_build()
+	_set_tab(_active_tab)
 	refresh()
 	set_process(true)
 
@@ -133,7 +160,7 @@ func get_stage_viewport() -> SubViewport:
 
 
 # ---------------------------------------------------------------------------
-# Public API — hangar
+# Public API — hangar / armory
 # ---------------------------------------------------------------------------
 
 func get_selected_piece_id() -> String:
@@ -184,11 +211,43 @@ func select_piece(piece_id: String) -> bool:
 	if not _is_piece_unlocked(piece_id):
 		return false
 	_selected_piece_id = piece_id
+	_preview_piece_id = piece_id
 	refresh()
 	return true
 
 
-## Upgrades one of the four RPG stats for the selected guitar. Persists.
+func _on_piece_card_pressed(piece_id: String) -> void:
+	if _is_piece_unlocked(piece_id):
+		select_piece(piece_id)
+		return
+	_preview_piece_id = piece_id
+	_refresh_showcase()
+	_rebuild_carousel()
+
+
+func _on_buy_piece_pressed() -> void:
+	if _game_state == null:
+		return
+	var target_id := _preview_piece_id if not _preview_piece_id.is_empty() else _selected_piece_id
+	if target_id.is_empty():
+		return
+	if _is_piece_unlocked(target_id):
+		select_piece(target_id)
+		return
+	var result: Dictionary = _game_state.buy_piece(target_id, true)
+	if bool(result.get("ok", false)):
+		_selected_piece_id = target_id
+		_preview_piece_id = target_id
+		var piece: Dictionary = _game_state.get_piece(target_id)
+		if _feedback_label != null:
+			_feedback_label.text = "¡Guitarra desbloqueada: %s!" % str(piece.get("name", target_id))
+		refresh()
+	else:
+		var cost := int(result.get("cost", 0))
+		if _feedback_label != null:
+			_feedback_label.text = "Necesitas %d Coins para comprar esta guitarra." % cost
+
+
 func upgrade_stat(stat_name: String) -> Dictionary:
 	if _game_state == null or _selected_piece_id.is_empty():
 		return {"ok": false, "reason": "no_selection"}
@@ -215,11 +274,13 @@ func press_store() -> bool:
 
 func open_coupons() -> void:
 	_populate_coupons()
-	_coupon_modal.visible = true
+	if _coupon_modal != null:
+		_coupon_modal.visible = true
 
 
 func close_coupons() -> void:
-	_coupon_modal.visible = false
+	if _coupon_modal != null:
+		_coupon_modal.visible = false
 
 
 func is_coupon_panel_visible() -> bool:
@@ -227,7 +288,7 @@ func is_coupon_panel_visible() -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Public API — setlist
+# Public API — setlist & tabs
 # ---------------------------------------------------------------------------
 
 func get_song_count() -> int:
@@ -246,7 +307,6 @@ func get_selected_difficulty() -> String:
 	return _selected_difficulty
 
 
-## Duration master selected for the next run: "full" (default) or "short".
 func get_selected_mode() -> String:
 	return _selected_mode
 
@@ -264,7 +324,6 @@ func get_global_difficulty_button_count() -> int:
 	return _global_difficulty_buttons.size()
 
 
-## Song cards expose a neon hover state (vinyl/poster shelf).
 func get_song_visual_glow(song_id: String) -> float:
 	var panel: PanelContainer = _song_panels.get(song_id)
 	if panel == null:
@@ -301,13 +360,11 @@ func get_song_stars_text(song_id: String) -> String:
 	return "%d/3" % get_song_stars(song_id)
 
 
-## VectorStar nodes used for the song record (used by headless tests).
 func get_song_star_nodes(song_id: String) -> Array:
 	var nodes: Variant = _song_star_rows.get(song_id, [])
 	return nodes if nodes is Array else []
 
 
-## Selects a song (locked songs can be inspected; TOCAR stays disabled).
 func select_song(song_id: String) -> bool:
 	var song: Dictionary = get_song(song_id)
 	if song.is_empty():
@@ -347,11 +404,14 @@ func show_setlist_tab() -> void:
 	_set_tab("setlist")
 
 
+func show_profile_tab() -> void:
+	_set_tab("profile")
+
+
 func get_active_tab() -> String:
 	return _active_tab
 
 
-## Emits the play request for the selected guitar + song + difficulty.
 func request_play() -> bool:
 	if _game_state == null or _selected_piece_id.is_empty():
 		return false
@@ -359,10 +419,6 @@ func request_play() -> bool:
 		return false
 	var song: Dictionary = get_song(_selected_song_id)
 	if song.is_empty():
-		return false
-	if not _game_state.is_song_unlocked(_selected_song_id):
-		if _feedback_label != null:
-			_feedback_label.text = "Canción bloqueada. Nivel %d o desbloquéala con coins." % int(song.get("unlockLevel", 1))
 		return false
 	var available: Array = song.get("difficulties", [])
 	if not available.has(_selected_difficulty):
@@ -388,17 +444,15 @@ func refresh() -> void:
 
 	_level_label.text = "NIVEL %d" % int(_game_state.level)
 	if int(_game_state.level) >= GameStateScript.MAX_LEVEL:
-		_xp_label.text = "XP MÁXIMA"
+		_xp_label.text = "XP MÁX"
 		_xp_bar.value = 100.0
 	else:
 		var next_xp := int(GameStateScript.XP_THRESHOLDS[int(_game_state.level)])
-		_xp_label.text = "XP %d / %d" % [int(_game_state.xp), next_xp]
+		_xp_label.text = "%d/%d" % [int(_game_state.xp), next_xp]
 		_xp_bar.value = float(_game_state.level_progress_ratio()) * 100.0
 
 	_coins_label.text = "COINS %d" % int(_game_state.coins)
-	if _setlist_header != null:
-		_setlist_header.text = "SETLIST · %d CANCIONES" % _songs.size()
-	_collection_label.text = "COLECCIÓN %d/%d" % [
+	_collection_label.text = "%d/%d GUITARRAS" % [
 		_game_state.pieces_collected.size(), GameStateScript.COLLECTION_TOTAL,
 	]
 	_coupon_button.text = "CUPONES (%d)" % get_coupon_count()
@@ -410,6 +464,7 @@ func refresh() -> void:
 	_refresh_setlist()
 	_refresh_selectors()
 	_refresh_big_play()
+	_refresh_profile_tab()
 
 	if _coupon_modal != null and _coupon_modal.visible:
 		_populate_coupons()
@@ -425,7 +480,7 @@ func _build_stage_background() -> void:
 	_stage_viewport.size = Vector2i(int(VIEW_WIDTH), int(VIEW_HEIGHT))
 	_stage_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_stage_viewport.msaa_3d = Viewport.MSAA_DISABLED
-	_stage_viewport.scaling_3d_scale = 0.72
+	_stage_viewport.scaling_3d_scale = 0.75 if OS.has_feature("web") else 1.0
 	_stage_viewport.transparent_bg = false
 
 	_stage = Stage3DScene.instantiate() as Node3D
@@ -444,7 +499,7 @@ func _build_stage_background() -> void:
 	_stage_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_stage_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_stage_container.show_behind_parent = true
-	_stage_container.modulate = Color(0.68, 0.72, 0.86, 1.0)
+	_stage_container.modulate = Color(1.0, 1.0, 1.0, 1.0)
 	_stage_container.add_child(_stage_viewport)
 	add_child(_stage_container)
 
@@ -457,997 +512,965 @@ func _build_stage_background() -> void:
 func _process(delta: float) -> void:
 	if _stage == null or not is_instance_valid(_stage):
 		return
-	var selected := get_selected_piece()
+	var piece := _get_preview_piece()
+	if piece.is_empty():
+		piece = get_selected_piece()
 	if _stage.has_method("update_menu"):
-		_stage.update_menu(delta, selected)
+		_stage.update_menu(delta, piece)
 	elif _stage.has_method("update_state"):
 		_stage.update_state(delta, {
 			"run_time": 0.0,
+			"active_sustains": [],
 			"overdrive": false,
-			"spectrum": [0.15, 0.1, 0.08, 0.05],
+			"held_lanes": [false, false, false, false],
+			"lane_flash": [0.0, 0.0, 0.0, 0.0],
+			"shake": 0.0,
+			"spectrum": [0.24, 0.16, 0.12, 0.08],
+			"spectrum_energy": 0.16,
 		})
 
 
 # ---------------------------------------------------------------------------
-# Build — split screen
+# UI construction — Vibrant Arcade Style
 # ---------------------------------------------------------------------------
 
 func _build() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var root := VBoxContainer.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_theme_constant_override("separation", 8)
+
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 14)
-	margin.add_theme_constant_override("margin_right", 14)
-	margin.add_theme_constant_override("margin_top", 12)
-	margin.add_theme_constant_override("margin_bottom", 12)
+	margin.add_theme_constant_override("margin_left", 18)
+	margin.add_theme_constant_override("margin_right", 18)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_bottom", 10)
 	add_child(margin)
+	margin.add_child(root)
 
-	var split := HBoxContainer.new()
-	split.add_theme_constant_override("separation", 14)
-	margin.add_child(split)
+	root.add_child(_build_top_bar())
 
-	var left := PanelContainer.new()
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left.size_flags_stretch_ratio = 1.0
-	left.add_theme_stylebox_override(
-		"panel",
-		ThemeFactoryScript.panel_style(
-			Color(ThemeFactoryScript.BG, 0.78), ThemeFactoryScript.NEON_CYAN, 2, 18, 14
-		)
-	)
-	split.add_child(left)
+	var tab_stack := Control.new()
+	tab_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tab_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tab_stack.mouse_filter = Control.MOUSE_FILTER_PASS
+	root.add_child(tab_stack)
 
-	var right := PanelContainer.new()
-	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right.size_flags_stretch_ratio = 1.0
-	right.add_theme_stylebox_override(
-		"panel",
-		ThemeFactoryScript.panel_style(
-			Color(ThemeFactoryScript.BG, 0.78), ThemeFactoryScript.NEON_MAGENTA, 2, 18, 14
-		)
-	)
-	split.add_child(right)
+	_play_tab_root = _build_play_tab()
+	_armory_tab_root = _build_armory_tab()
+	_profile_tab_root = _build_profile_tab()
 
-	_build_left(left)
-	_build_right(right)
-	_build_coupon_modal()
-	_set_tab("hangar")
+	tab_stack.add_child(_play_tab_root)
+	tab_stack.add_child(_armory_tab_root)
+	tab_stack.add_child(_profile_tab_root)
 
-
-func _build_left(panel: PanelContainer) -> void:
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	panel.add_child(scroll)
-
-	var root := VBoxContainer.new()
-	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	root.add_theme_constant_override("separation", 8)
-	scroll.add_child(root)
-
-	# Header ---------------------------------------------------------------
-	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 8)
-	root.add_child(header)
-	var title := ThemeFactoryScript.make_label("STUDIO RUN · OVERDRIVE 3D", 18,
-		ThemeFactoryScript.GOLD)
-	title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(title)
-	_level_label = ThemeFactoryScript.make_label("NIVEL 1", 14, ThemeFactoryScript.TEXT)
-	_level_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_level_label.custom_minimum_size = Vector2(84, 0)
-	header.add_child(_level_label)
-	_coins_label = ThemeFactoryScript.make_label("COINS 0", 13, ThemeFactoryScript.GOLD)
-	_coins_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_coins_label.custom_minimum_size = Vector2(96, 0)
-	header.add_child(_coins_label)
-
-	var info_row := HBoxContainer.new()
-	info_row.add_theme_constant_override("separation", 8)
-	root.add_child(info_row)
-	_collection_label = ThemeFactoryScript.make_label("COLECCIÓN 0/12", 11,
-		ThemeFactoryScript.MUTED)
-	_collection_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_collection_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info_row.add_child(_collection_label)
-	_xp_label = ThemeFactoryScript.make_label("XP 0 / 100", 10, ThemeFactoryScript.MUTED)
-	_xp_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	info_row.add_child(_xp_label)
-	_coupon_button = ThemeFactoryScript.make_button("CUPONES (0)", "ghost")
-	_coupon_button.add_theme_font_size_override("font_size", 11)
-	_coupon_button.custom_minimum_size = Vector2(110, 30)
-	_coupon_button.pressed.connect(open_coupons)
-	info_row.add_child(_coupon_button)
-
-	_xp_bar = ThemeFactoryScript.make_progress(ThemeFactoryScript.NEON_CYAN, 7)
-	root.add_child(_xp_bar)
-
-	# Podium ---------------------------------------------------------------
-	var podium := PanelContainer.new()
-	podium.add_theme_stylebox_override(
-		"panel",
-		ThemeFactoryScript.panel_style(
-			Color(ThemeFactoryScript.NEON_MAGENTA, 0.08),
-			Color(ThemeFactoryScript.NEON_MAGENTA, 0.55), 2, 16, 8
-		)
-	)
-	root.add_child(podium)
-
-	var podium_row := HBoxContainer.new()
-	podium_row.add_theme_constant_override("separation", 10)
-	podium.add_child(podium_row)
-
-	_showcase_image = TextureRect.new()
-	_showcase_image.custom_minimum_size = Vector2(300, 214)
-	_showcase_image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_showcase_image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_showcase_image.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	podium_row.add_child(_showcase_image)
-
-	var showcase_info := VBoxContainer.new()
-	showcase_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	showcase_info.add_theme_constant_override("separation", 6)
-	podium_row.add_child(showcase_info)
-
-	_showcase_name = ThemeFactoryScript.make_label("—", 15, ThemeFactoryScript.TEXT)
-	_showcase_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	showcase_info.add_child(_showcase_name)
-	_showcase_meta = ThemeFactoryScript.make_label("", 10, ThemeFactoryScript.MUTED)
-	_showcase_meta.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_showcase_meta.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	showcase_info.add_child(_showcase_meta)
-	_showcase_rarity = ThemeFactoryScript.make_badge("COMMON", ThemeFactoryScript.MUTED)
-	showcase_info.add_child(_showcase_rarity)
-	var spacer := Control.new()
-	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	showcase_info.add_child(spacer)
-	_store_button = ThemeFactoryScript.make_button("VER EN TIENDA", "secondary")
-	_store_button.add_theme_font_size_override("font_size", 12)
-	_store_button.custom_minimum_size = Vector2(0, 38)
-	_store_button.pressed.connect(press_store)
-	showcase_info.add_child(_store_button)
-
-	# Quick guitar selector ------------------------------------------------
-	var selector_row := HBoxContainer.new()
-	root.add_child(selector_row)
-	var selector_title := ThemeFactoryScript.make_label("MIS GUITARRAS", 10,
-		ThemeFactoryScript.MUTED)
-	selector_title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	selector_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	selector_row.add_child(selector_title)
-	_carousel_count = ThemeFactoryScript.make_label("0/12", 10, ThemeFactoryScript.MUTED)
-	_carousel_count.autowrap_mode = TextServer.AUTOWRAP_OFF
-	selector_row.add_child(_carousel_count)
-
-	var carousel_scroll := ScrollContainer.new()
-	carousel_scroll.custom_minimum_size = Vector2(0, 92)
-	carousel_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	carousel_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	root.add_child(carousel_scroll)
-	_carousel = HBoxContainer.new()
-	_carousel.add_theme_constant_override("separation", 6)
-	carousel_scroll.add_child(_carousel)
-
-	# RPG stats ------------------------------------------------------------
-	var stats_panel := PanelContainer.new()
-	stats_panel.add_theme_stylebox_override(
-		"panel",
-		ThemeFactoryScript.panel_style(
-			Color(ThemeFactoryScript.CARD), Color(ThemeFactoryScript.NEON_CYAN, 0.45),
-			1, 14, 8
-		)
-	)
-	root.add_child(stats_panel)
-	var stats_box := VBoxContainer.new()
-	stats_box.add_theme_constant_override("separation", 3)
-	stats_panel.add_child(stats_box)
-	var stats_title_row := HBoxContainer.new()
-	stats_box.add_child(stats_title_row)
-	var stats_title := ThemeFactoryScript.make_label("RPG · 4 BARRAS DE 10", 10,
-		ThemeFactoryScript.MUTED)
-	stats_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stats_title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	stats_title_row.add_child(stats_title)
-	_stats_coins = ThemeFactoryScript.make_label("COINS 0", 10, ThemeFactoryScript.GOLD)
-	_stats_coins.autowrap_mode = TextServer.AUTOWRAP_OFF
-	stats_title_row.add_child(_stats_coins)
-	for stat_name: String in STAT_ORDER:
-		stats_box.add_child(_build_stat_row(stat_name))
-
-	_feedback_label = ThemeFactoryScript.make_label("", 11, ThemeFactoryScript.MUTED)
+	_feedback_label = ThemeFactoryScript.make_label("", 12, ThemeFactoryScript.GOLD)
 	_feedback_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_feedback_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_feedback_label.custom_minimum_size = Vector2(0, 14)
 	root.add_child(_feedback_label)
 
+	root.add_child(_build_bottom_dock())
 
-func _build_stat_row(stat_name: String) -> HBoxContainer:
+	_build_coupon_modal()
+
+
+func _build_top_bar() -> Control:
+	var bar := PanelContainer.new()
+	bar.custom_minimum_size = Vector2(0, 48)
+	bar.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	bar.add_theme_stylebox_override("panel", _arcade_panel(Color("#080D1FD9"), Color("#00E5FF"), 2, 16, 8))
+
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
+	row.add_theme_constant_override("separation", 14)
+	bar.add_child(row)
 
-	var name_label := ThemeFactoryScript.make_label(
-		str(ThemeFactoryScript.STAT_LABELS.get(stat_name, stat_name.to_upper())),
-		10,
-		ThemeFactoryScript.STAT_COLORS.get(stat_name, ThemeFactoryScript.TEXT)
-	)
-	name_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	name_label.custom_minimum_size = Vector2(86, 0)
-	row.add_child(name_label)
+	var brand := ThemeFactoryScript.make_label("STUDIO RUN · OVERDRIVE 3D", 16, ThemeFactoryScript.GOLD)
+	brand.custom_minimum_size = Vector2(240, 0)
+	row.add_child(brand)
 
-	var segments := HBoxContainer.new()
-	segments.add_theme_constant_override("separation", 2)
-	segments.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	segments.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(segments)
-	var color: Color = ThemeFactoryScript.STAT_COLORS.get(stat_name, ThemeFactoryScript.TEXT)
-	var blocks: Array[ColorRect] = []
-	for _i in range(GameStateScript.STAT_MAX):
-		var block := ThemeFactoryScript.make_stat_block(false, color)
-		block.custom_minimum_size = Vector2(12, 14)
-		segments.add_child(block)
-		blocks.append(block)
-	_stat_blocks[stat_name] = blocks
+	_level_label = ThemeFactoryScript.make_label("NIVEL 1", 13, ThemeFactoryScript.TEXT)
+	_level_label.custom_minimum_size = Vector2(68, 0)
+	row.add_child(_level_label)
 
-	var effect := ThemeFactoryScript.make_label("", 9, ThemeFactoryScript.MUTED)
-	effect.autowrap_mode = TextServer.AUTOWRAP_OFF
-	effect.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	effect.custom_minimum_size = Vector2(124, 0)
-	effect.size_flags_horizontal = Control.SIZE_SHRINK_END
-	_stat_effect_labels[stat_name] = effect
-	row.add_child(effect)
+	_xp_bar = _make_xp_bar(Color("#FF007F"))
+	_xp_bar.custom_minimum_size = Vector2(110, 10)
+	_xp_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(_xp_bar)
 
-	var plus := ThemeFactoryScript.make_button("+0", "secondary")
-	plus.add_theme_font_size_override("font_size", 10)
-	plus.custom_minimum_size = Vector2(58, 28)
-	plus.pressed.connect(_on_upgrade_pressed.bind(stat_name))
-	row.add_child(plus)
-	_stat_buttons[stat_name] = plus
-	return row
+	_xp_label = ThemeFactoryScript.make_label("0/150", 11, ThemeFactoryScript.MUTED)
+	_xp_label.custom_minimum_size = Vector2(72, 0)
+	row.add_child(_xp_label)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(spacer)
+
+	_coins_label = ThemeFactoryScript.make_label("COINS 0", 15, ThemeFactoryScript.GOLD)
+	_coins_label.custom_minimum_size = Vector2(115, 0)
+	_coins_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(_coins_label)
+
+	_collection_label = ThemeFactoryScript.make_label("1/10 GUITARRAS", 13, ThemeFactoryScript.NEON_CYAN)
+	_collection_label.custom_minimum_size = Vector2(130, 0)
+	_collection_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(_collection_label)
+
+	_coupon_button = _make_pill_button("CUPONES (0)", Color("#2A1B4E"), Color("#B026FF"), ThemeFactoryScript.TEXT, 12)
+	_coupon_button.custom_minimum_size = Vector2(124, 34)
+	_coupon_button.pressed.connect(open_coupons)
+	row.add_child(_coupon_button)
+
+	return bar
 
 
-func _build_right(panel: PanelContainer) -> void:
-	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 8)
-	panel.add_child(root)
+func _build_bottom_dock() -> Control:
+	var dock := PanelContainer.new()
+	dock.custom_minimum_size = Vector2(0, 56)
+	dock.size_flags_vertical = Control.SIZE_SHRINK_END
+	dock.add_theme_stylebox_override("panel", _arcade_panel(Color("#080D1FE6"), Color("#273459"), 1, 18, 6))
 
-	var header_row := HBoxContainer.new()
-	root.add_child(header_row)
-	_setlist_header = ThemeFactoryScript.make_label("SETLIST · 12 CANCIONES",
-		17, ThemeFactoryScript.NEON_CYAN)
-	_setlist_header.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_setlist_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header_row.add_child(_setlist_header)
-	var genre_hint := ThemeFactoryScript.make_label("MULTI-GÉNERO", 10,
-		ThemeFactoryScript.MUTED)
-	genre_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
-	header_row.add_child(genre_hint)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 16)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	dock.add_child(row)
 
-	# Duration master selector (top of the setlist): full 5 min vs 1 min rush.
+	var tabs := [
+		{"id": "setlist", "label": "JUGAR"},
+		{"id": "hangar", "label": "GUITARRAS 3D"},
+		{"id": "profile", "label": "PERFIL & PREMIOS"},
+	]
+	for t: Dictionary in tabs:
+		var tid := str(t["id"])
+		var btn := _make_pill_button(str(t["label"]), Color("#141D38"), Color("#2E4070"), ThemeFactoryScript.TEXT, 15)
+		btn.custom_minimum_size = Vector2(210, 42)
+		btn.pressed.connect(func() -> void: _set_tab(tid))
+		row.add_child(btn)
+		_tab_buttons[tid] = btn
+
+	return dock
+
+
+# ---------------------------------------------------------------------------
+# Tab 1: [ JUGAR ] — Open 3D Stage + Juicy Launch Dock + Vibrant Setlist
+# ---------------------------------------------------------------------------
+
+func _build_play_tab() -> Control:
+	var root := HBoxContainer.new()
+	root.name = "PlayTab"
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_theme_constant_override("separation", 18)
+
+	# Left half: Open 3D stage on top + Compact Juicy Launch Dock at bottom
+	var left_col := VBoxContainer.new()
+	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_col.add_theme_constant_override("separation", 8)
+	left_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(left_col)
+
+	var stage_window := Control.new()
+	stage_window.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stage_window.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left_col.add_child(stage_window)
+
+	var launch_card := PanelContainer.new()
+	launch_card.size_flags_vertical = Control.SIZE_SHRINK_END
+	launch_card.add_theme_stylebox_override("panel", _arcade_panel(Color("#0A1024E0"), Color("#00E5FF"), 2, 20, 14))
+	left_col.add_child(launch_card)
+
+	var lbox := VBoxContainer.new()
+	lbox.add_theme_constant_override("separation", 8)
+	launch_card.add_child(lbox)
+
+	# Stacked vertically with explicit min height (never collapses or wraps vertically!)
+	_selected_song_title = _make_single_line_label("Smoke on the Water", 22, ThemeFactoryScript.TEXT, 28)
+	lbox.add_child(_selected_song_title)
+
+	_selected_song_meta = _make_single_line_label("Deep Purple · Classic Rock · 112 BPM", 13, ThemeFactoryScript.NEON_CYAN, 20)
+	lbox.add_child(_selected_song_meta)
+
+	_selected_song_guitar = _make_single_line_label("Guitarra: Classic Butterscotch Tele", 12, ThemeFactoryScript.GOLD, 18)
+	lbox.add_child(_selected_song_guitar)
+
+	# Mode selector
 	var mode_row := HBoxContainer.new()
 	mode_row.add_theme_constant_override("separation", 8)
-	root.add_child(mode_row)
+	lbox.add_child(mode_row)
 	_mode_buttons.clear()
 	for mode: String in MODE_ORDER:
-		var mode_button := ThemeFactoryScript.make_button(
-			str(MODE_LABELS.get(mode, mode.to_upper())), "ghost"
-		)
-		mode_button.add_theme_font_size_override("font_size", 12)
-		mode_button.custom_minimum_size = Vector2(0, 38)
-		mode_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		mode_button.tooltip_text = (
-			"Canción completa con intro, solos y outro"
-			if mode == "full" else "Clímax de ~1 minuto para sesiones rápidas"
-		)
-		mode_button.pressed.connect(set_song_mode.bind(mode))
-		mode_row.add_child(mode_button)
-		_mode_buttons[mode] = mode_button
+		var mbtn := _make_pill_button(MODE_SHORT_LABELS[mode], Color("#151F3D"), Color("#2C3E70"), ThemeFactoryScript.TEXT, 12)
+		mbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mbtn.custom_minimum_size = Vector2(0, 36)
+		mbtn.pressed.connect(func() -> void: set_song_mode(mode))
+		mode_row.add_child(mbtn)
+		_mode_buttons[mode] = mbtn
 
-	# Difficulty selector for the selected song.
-	var difficulty_row := HBoxContainer.new()
-	difficulty_row.add_theme_constant_override("separation", 6)
-	root.add_child(difficulty_row)
-	var difficulty_caption := ThemeFactoryScript.make_label("DIFICULTAD", 10,
-		ThemeFactoryScript.MUTED)
-	difficulty_caption.autowrap_mode = TextServer.AUTOWRAP_OFF
-	difficulty_caption.custom_minimum_size = Vector2(78, 0)
-	difficulty_row.add_child(difficulty_caption)
+	# Difficulty selector (4 vibrant color-coded pills)
+	var diff_row := HBoxContainer.new()
+	diff_row.add_theme_constant_override("separation", 6)
+	lbox.add_child(diff_row)
 	_global_difficulty_buttons.clear()
-	for difficulty: String in DIFFICULTY_ORDER:
-		var button := ThemeFactoryScript.make_button(
-			str(DIFFICULTY_LABELS.get(difficulty, difficulty.to_upper())), "ghost"
-		)
-		button.add_theme_font_size_override("font_size", 11)
-		button.custom_minimum_size = Vector2(0, 34)
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.pressed.connect(_on_global_difficulty_pressed.bind(difficulty))
-		difficulty_row.add_child(button)
-		_global_difficulty_buttons[difficulty] = button
+	for diff: String in DIFFICULTY_ORDER:
+		var dbtn := _make_pill_button(DIFFICULTY_LABELS[diff], Color("#151F3D"), Color(DIFFICULTY_COLORS[diff]), ThemeFactoryScript.TEXT, 12)
+		dbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		dbtn.custom_minimum_size = Vector2(0, 38)
+		dbtn.pressed.connect(func() -> void: set_song_difficulty(_selected_song_id, diff))
+		diff_row.add_child(dbtn)
+		_global_difficulty_buttons[diff] = dbtn
+
+	# Giant 3D-Bevel Neon Green Play Button
+	_big_play_button = _make_pill_button("¡TOCAR AHORA!", Color("#00F56B"), Color("#009944"), Color("#03040A"), 22)
+	_big_play_button.custom_minimum_size = Vector2(0, 58)
+	_big_play_button.pressed.connect(request_play)
+	lbox.add_child(_big_play_button)
+
+	# Right half: Vibrant Setlist Cards
+	var list_panel := PanelContainer.new()
+	list_panel.custom_minimum_size = Vector2(540, 0)
+	list_panel.add_theme_stylebox_override("panel", _arcade_panel(Color("#080D1FD4"), Color("#FF007F"), 2, 20, 12))
+	root.add_child(list_panel)
+
+	var list_col := VBoxContainer.new()
+	list_col.add_theme_constant_override("separation", 8)
+	list_panel.add_child(list_col)
+
+	_setlist_header = ThemeFactoryScript.make_label("ELIGE TU CANCIÓN · 6 ÉXITOS", 15, ThemeFactoryScript.GOLD)
+	list_col.add_child(_setlist_header)
 
 	_setlist_scroll = ScrollContainer.new()
 	_setlist_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_setlist_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_setlist_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	root.add_child(_setlist_scroll)
+	list_col.add_child(_setlist_scroll)
 
 	_setlist_box = VBoxContainer.new()
 	_setlist_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_setlist_box.add_theme_constant_override("separation", 7)
+	_setlist_box.add_theme_constant_override("separation", 8)
 	_setlist_scroll.add_child(_setlist_box)
 
-	_big_play_button = ThemeFactoryScript.make_button("TOCAR EN VIVO", "primary")
-	_big_play_button.add_theme_font_size_override("font_size", 20)
-	_big_play_button.custom_minimum_size = Vector2(0, 60)
-	_big_play_button.add_theme_stylebox_override(
-		"normal",
-		ThemeFactoryScript.panel_style(
-			ThemeFactoryScript.GOLD, ThemeFactoryScript.NEON_CYAN, 3, 16, 10
+	_build_song_cards()
+	return root
+
+
+func _build_song_cards() -> void:
+	_song_star_rows.clear()
+	_song_play_buttons.clear()
+	_song_difficulty_buttons.clear()
+	_song_panels.clear()
+
+	for song_item: Variant in _songs:
+		if not song_item is Dictionary:
+			continue
+		var song: Dictionary = song_item
+		var song_id := str(song.get("songId", ""))
+		var genre := str(song.get("genre", "Rock"))
+		var genre_color := Color(str(GENRE_COLORS.get(genre, "#00E5FF")))
+
+		var card := PanelContainer.new()
+		card.set_meta("neon_glow", 0.0)
+		card.add_theme_stylebox_override("panel", _arcade_panel(Color("#101833E6"), genre_color, 2, 14, 10))
+		card.mouse_entered.connect(func() -> void: card.set_meta("neon_glow", 1.0))
+		card.mouse_exited.connect(func() -> void: card.set_meta("neon_glow", 0.0))
+		_setlist_box.add_child(card)
+		_song_panels[song_id] = card
+
+		var hbox := HBoxContainer.new()
+		hbox.add_theme_constant_override("separation", 10)
+		card.add_child(hbox)
+
+		var cover := ColorRect.new()
+		cover.custom_minimum_size = Vector2(10, 50)
+		cover.color = genre_color
+		hbox.add_child(cover)
+
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_theme_constant_override("separation", 3)
+		hbox.add_child(info)
+
+		var top_line := HBoxContainer.new()
+		top_line.add_theme_constant_override("separation", 8)
+		info.add_child(top_line)
+
+		var s_title := _make_single_line_label(str(song.get("title", song_id)), 15, ThemeFactoryScript.TEXT, 22)
+		s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top_line.add_child(s_title)
+
+		# Fixed min width so genre NEVER wraps 1 letter per line!
+		var g_tag := _make_single_line_label(genre.to_upper(), 10, genre_color, 18)
+		g_tag.custom_minimum_size = Vector2(105, 18)
+		g_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		top_line.add_child(g_tag)
+
+		var bottom_line := HBoxContainer.new()
+		bottom_line.add_theme_constant_override("separation", 6)
+		info.add_child(bottom_line)
+
+		var s_sub := _make_single_line_label(
+			"%s · %d BPM" % [str(song.get("artist", "Artista")), int(song.get("bpm", 120))],
+			11,
+			ThemeFactoryScript.MUTED,
+			18
 		)
+		s_sub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bottom_line.add_child(s_sub)
+
+		var star_row := HBoxContainer.new()
+		star_row.add_theme_constant_override("separation", 3)
+		bottom_line.add_child(star_row)
+		var star_nodes: Array = []
+		for _i in range(3):
+			var star := VectorStarScript.new(16.0, false)
+			star_row.add_child(star)
+			star_nodes.append(star)
+		_song_star_rows[song_id] = star_nodes
+
+		var select_btn := _make_pill_button("ELEGIR", Color("#1C294D"), Color("#3D5596"), ThemeFactoryScript.TEXT, 12)
+		select_btn.custom_minimum_size = Vector2(90, 44)
+		select_btn.pressed.connect(func() -> void: select_song(song_id))
+		hbox.add_child(select_btn)
+		_song_play_buttons[song_id] = select_btn
+
+
+# ---------------------------------------------------------------------------
+# Tab 2: [ GUITARRAS 3D ] — Center 3D Guitar + Floating HUDs + Bottom Strip
+# ---------------------------------------------------------------------------
+
+func _build_armory_tab() -> Control:
+	var root := VBoxContainer.new()
+	root.name = "ArmoryTab"
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_theme_constant_override("separation", 8)
+
+	var upper := HBoxContainer.new()
+	upper.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	upper.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(upper)
+
+	# Floating Top-Left Stats
+	var stats_panel := PanelContainer.new()
+	stats_panel.custom_minimum_size = Vector2(315, 0)
+	stats_panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	stats_panel.add_theme_stylebox_override("panel", _arcade_panel(Color("#080D1FB8"), Color("#00E5FF88"), 1, 16, 12))
+	upper.add_child(stats_panel)
+
+	var scol := VBoxContainer.new()
+	scol.add_theme_constant_override("separation", 8)
+	stats_panel.add_child(scol)
+
+	var stats_hdr := HBoxContainer.new()
+	scol.add_child(stats_hdr)
+	var stats_lbl := ThemeFactoryScript.make_label("MEJORAS", 13, ThemeFactoryScript.NEON_CYAN)
+	stats_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stats_hdr.add_child(stats_lbl)
+	_stats_coins = ThemeFactoryScript.make_label("COINS 0", 12, ThemeFactoryScript.GOLD)
+	_stats_coins.custom_minimum_size = Vector2(96, 0)
+	_stats_coins.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	stats_hdr.add_child(_stats_coins)
+
+	for stat_name: String in STAT_ORDER:
+		var srow := HBoxContainer.new()
+		srow.add_theme_constant_override("separation", 6)
+		scol.add_child(srow)
+
+		var slabel := ThemeFactoryScript.make_label(
+			str(ThemeFactoryScript.STAT_LABELS.get(stat_name, stat_name.to_upper())),
+			11,
+			ThemeFactoryScript.STAT_COLORS.get(stat_name, ThemeFactoryScript.TEXT)
+		)
+		slabel.custom_minimum_size = Vector2(88, 0)
+		srow.add_child(slabel)
+
+		var blocks_box := HBoxContainer.new()
+		blocks_box.add_theme_constant_override("separation", 2)
+		blocks_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		srow.add_child(blocks_box)
+		var blocks: Array = []
+		for _b in range(10):
+			var seg := ColorRect.new()
+			seg.custom_minimum_size = Vector2(10, 14)
+			seg.color = Color("#1A2236")
+			blocks_box.add_child(seg)
+			blocks.append(seg)
+		_stat_blocks[stat_name] = blocks
+
+		var eff := ThemeFactoryScript.make_label("Lv1", 11, ThemeFactoryScript.MUTED)
+		eff.custom_minimum_size = Vector2(28, 0)
+		srow.add_child(eff)
+		_stat_effect_labels[stat_name] = eff
+
+		var ubtn := _make_pill_button("+", Color("#00D65B"), Color("#008A3A"), Color("#03040A"), 11)
+		ubtn.custom_minimum_size = Vector2(56, 28)
+		ubtn.pressed.connect(func() -> void: upgrade_stat(stat_name))
+		srow.add_child(ubtn)
+		_stat_buttons[stat_name] = ubtn
+
+	# Center open window for the giant rotating 3D GLB guitar
+	var center_space := Control.new()
+	center_space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center_space.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	upper.add_child(center_space)
+
+	# Floating Top-Right Guitar Card
+	var info_panel := PanelContainer.new()
+	info_panel.custom_minimum_size = Vector2(335, 0)
+	info_panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	info_panel.add_theme_stylebox_override("panel", _arcade_panel(Color("#080D1FB8"), Color("#FFD60088"), 1, 16, 12))
+	upper.add_child(info_panel)
+
+	var icol := VBoxContainer.new()
+	icol.add_theme_constant_override("separation", 6)
+	info_panel.add_child(icol)
+
+	_showcase_rarity = ThemeFactoryScript.make_label("LEGENDARY · 3D", 11, ThemeFactoryScript.GOLD)
+	icol.add_child(_showcase_rarity)
+
+	_showcase_name = _make_single_line_label("Guitarra", 20, ThemeFactoryScript.TEXT, 26)
+	icol.add_child(_showcase_name)
+
+	_showcase_meta = _make_single_line_label("Marca · Acabado", 12, ThemeFactoryScript.NEON_CYAN, 18)
+	icol.add_child(_showcase_meta)
+
+	_showcase_summary = ThemeFactoryScript.make_label("", 11, ThemeFactoryScript.MUTED)
+	_showcase_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	icol.add_child(_showcase_summary)
+
+	_buy_piece_button = _make_pill_button("EQUIPADA", Color("#FFD600"), Color("#B89600"), Color("#03040A"), 14)
+	_buy_piece_button.custom_minimum_size = Vector2(0, 46)
+	_buy_piece_button.pressed.connect(_on_buy_piece_pressed)
+	icol.add_child(_buy_piece_button)
+
+	# Bottom 10-guitar horizontal selector strip
+	var carousel_panel := PanelContainer.new()
+	carousel_panel.custom_minimum_size = Vector2(0, 114)
+	carousel_panel.add_theme_stylebox_override("panel", _arcade_panel(Color("#080D1FD4"), Color("#FF007F88"), 1, 16, 8))
+	root.add_child(carousel_panel)
+
+	var c_col := VBoxContainer.new()
+	c_col.add_theme_constant_override("separation", 4)
+	carousel_panel.add_child(c_col)
+
+	var c_hdr := HBoxContainer.new()
+	c_col.add_child(c_hdr)
+	var c_title := ThemeFactoryScript.make_label("ELIGE TU GUITARRA 3D", 12, ThemeFactoryScript.NEON_CYAN)
+	c_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	c_hdr.add_child(c_title)
+	_carousel_count = ThemeFactoryScript.make_label("1/10", 12, ThemeFactoryScript.GOLD)
+	_carousel_count.custom_minimum_size = Vector2(60, 0)
+	_carousel_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	c_hdr.add_child(_carousel_count)
+
+	var c_scroll := ScrollContainer.new()
+	c_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	c_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	c_col.add_child(c_scroll)
+
+	_carousel = HBoxContainer.new()
+	_carousel.add_theme_constant_override("separation", 8)
+	c_scroll.add_child(_carousel)
+
+	return root
+
+
+# ---------------------------------------------------------------------------
+# Tab 3: [ PERFIL & PREMIOS ]
+# ---------------------------------------------------------------------------
+
+func _build_profile_tab() -> Control:
+	var root := HBoxContainer.new()
+	root.name = "ProfileTab"
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_theme_constant_override("separation", 16)
+
+	var left := PanelContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.add_theme_stylebox_override("panel", _arcade_panel(Color("#080D1FD4"), Color("#00E5FF"), 2, 18, 16))
+	root.add_child(left)
+
+	var lcol := VBoxContainer.new()
+	lcol.add_theme_constant_override("separation", 12)
+	left.add_child(lcol)
+
+	lcol.add_child(ThemeFactoryScript.make_label("PERFIL DE MÚSICO", 18, ThemeFactoryScript.NEON_CYAN))
+	_profile_rank_label = ThemeFactoryScript.make_label("NIVEL 1 · PROMESA DEL ROCK", 18, ThemeFactoryScript.GOLD)
+	lcol.add_child(_profile_rank_label)
+
+	_profile_stats_label = ThemeFactoryScript.make_label("", 13, ThemeFactoryScript.TEXT)
+	_profile_stats_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lcol.add_child(_profile_stats_label)
+
+	var supa_card := PanelContainer.new()
+	supa_card.add_theme_stylebox_override("panel", _arcade_panel(Color("#0E1730E6"), Color("#FFD600"), 1, 14, 12))
+	lcol.add_child(supa_card)
+
+	var supa_box := VBoxContainer.new()
+	supa_box.add_theme_constant_override("separation", 6)
+	supa_card.add_child(supa_box)
+	supa_box.add_child(ThemeFactoryScript.make_label("SINCRONIZACIÓN SUPABASE (ESQUEMA MANSION)", 12, ThemeFactoryScript.GOLD))
+	var supa_desc := ThemeFactoryScript.make_label(
+		"Modo Invitado activo (guardado local). Próximamente podrás iniciar sesión con tu cuenta de Mansión Instrumental.",
+		11,
+		ThemeFactoryScript.MUTED
 	)
-	_big_play_button.pressed.connect(_on_big_play_pressed)
-	root.add_child(_big_play_button)
+	supa_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	supa_box.add_child(supa_desc)
+
+	var right := PanelContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_stylebox_override("panel", _arcade_panel(Color("#080D1FD4"), Color("#FF007F"), 2, 18, 16))
+	root.add_child(right)
+
+	var rcol := VBoxContainer.new()
+	rcol.add_theme_constant_override("separation", 10)
+	right.add_child(rcol)
+
+	rcol.add_child(ThemeFactoryScript.make_label("CUPONES MANSIÓN INSTRUMENTAL", 18, ThemeFactoryScript.GOLD))
+	_profile_coupons_box = VBoxContainer.new()
+	_profile_coupons_box.add_theme_constant_override("separation", 8)
+	rcol.add_child(_profile_coupons_box)
+
+	return root
 
 
 func _build_coupon_modal() -> void:
 	_coupon_modal = PanelContainer.new()
-	_coupon_modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_coupon_modal.add_theme_stylebox_override(
-		"panel",
-		ThemeFactoryScript.panel_style(
-			ThemeFactoryScript.BG, ThemeFactoryScript.NEON_CYAN, 2, 18, 18
-		)
-	)
 	_coupon_modal.visible = false
-	_coupon_modal.mouse_filter = Control.MOUSE_FILTER_STOP
+	_coupon_modal.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_coupon_modal.custom_minimum_size = Vector2(520, 320)
+	_coupon_modal.add_theme_stylebox_override("panel", _arcade_panel(Color("#080D1FF5"), Color("#FFD600"), 2, 20, 20))
 	add_child(_coupon_modal)
 
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 10)
-	_coupon_modal.add_child(box)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 12)
+	_coupon_modal.add_child(col)
 
-	var title := ThemeFactoryScript.make_label("CUPONES DESBLOQUEADOS", 22,
-		ThemeFactoryScript.GOLD)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(title)
-
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	box.add_child(scroll)
-
+	col.add_child(ThemeFactoryScript.make_label("CUPONES TIENDA · MANSIÓN INSTRUMENTAL", 16, ThemeFactoryScript.GOLD))
 	_coupon_list = VBoxContainer.new()
-	_coupon_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_coupon_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_coupon_list.add_theme_constant_override("separation", 8)
-	scroll.add_child(_coupon_list)
+	col.add_child(_coupon_list)
 
-	var close := ThemeFactoryScript.make_button("CERRAR", "secondary")
-	close.pressed.connect(close_coupons)
-	box.add_child(close)
+	var close_btn := _make_pill_button("CERRAR", Color("#182447"), Color("#00E5FF"), ThemeFactoryScript.TEXT, 14)
+	close_btn.custom_minimum_size = Vector2(0, 42)
+	close_btn.pressed.connect(close_coupons)
+	col.add_child(close_btn)
 
 
 # ---------------------------------------------------------------------------
-# Refresh — hangar
+# Tab switching & refreshes
 # ---------------------------------------------------------------------------
+
+func _set_tab(tab: String) -> void:
+	_active_tab = tab
+	if _play_tab_root != null:
+		_play_tab_root.visible = (tab == "setlist")
+	if _armory_tab_root != null:
+		_armory_tab_root.visible = (tab == "hangar")
+	if _profile_tab_root != null:
+		_profile_tab_root.visible = (tab == "profile")
+
+	for tid: String in _tab_buttons.keys():
+		var btn: Button = _tab_buttons[tid]
+		var active := (tid == tab)
+		var bg := Color("#00E5FF") if active else Color("#141D38")
+		var bdr := Color("#0088AA") if active else Color("#2E4070")
+		var fg := Color("#03040A") if active else ThemeFactoryScript.TEXT
+		_apply_pill_style(btn, bg, bdr, fg)
+
+	if _stage != null and is_instance_valid(_stage):
+		if tab == "hangar" and _stage.has_method("enter_armory"):
+			_stage.enter_armory()
+		elif _stage.has_method("enter_menu"):
+			_stage.enter_menu()
+
 
 func _refresh_showcase() -> void:
-	var piece := get_selected_piece()
+	var piece := _get_preview_piece()
 	if piece.is_empty():
-		_showcase_name.text = "Sin guitarra"
-		_showcase_meta.text = ""
-		_showcase_rarity.text = "—"
-		_showcase_image.texture = null
-		_store_button.disabled = true
+		piece = get_selected_piece()
+	if piece.is_empty():
 		return
-
-	var image_path := str(piece.get("imagePath", ""))
-	_showcase_image.texture = (
-		load(image_path) as Texture2D if ResourceLoader.exists(image_path) else null
-	)
-	_showcase_name.text = str(piece.get("name", _selected_piece_id))
-	_showcase_meta.text = "GUITARRA ELÉCTRICA · NV %d" % int(piece.get("unlockLevel", 1))
+	var piece_id := str(piece.get("id", ""))
 	var rarity := str(piece.get("rarity", "COMMON")).to_upper()
-	_showcase_rarity.text = rarity
 	var rarity_color: Color = ThemeFactoryScript.rarity_color(rarity)
-	_showcase_rarity.add_theme_color_override("font_color", rarity_color)
-	_showcase_rarity.add_theme_stylebox_override(
-		"normal",
-		ThemeFactoryScript.panel_style(Color(rarity_color, 0.12), rarity_color, 1, 11, 4)
-	)
-	_store_button.disabled = str(piece.get("productSlug", "")).is_empty()
-	if _stage != null and is_instance_valid(_stage) \
-			and _stage.has_method("set_showcase_piece"):
-		_stage.set_showcase_piece(piece)
+
+	if _showcase_rarity != null:
+		_showcase_rarity.text = "%s · MODELO 3D" % rarity
+		_showcase_rarity.add_theme_color_override("font_color", rarity_color)
+	if _showcase_name != null:
+		_showcase_name.text = str(piece.get("name", piece_id))
+	if _showcase_meta != null:
+		_showcase_meta.text = "%s · %s" % [str(piece.get("brand", "")), str(piece.get("woodFinish", ""))]
+	if _showcase_summary != null:
+		_showcase_summary.text = str(piece.get("summary", ""))
+
+	if _buy_piece_button != null:
+		if _is_piece_unlocked(piece_id):
+			if piece_id == _selected_piece_id:
+				_buy_piece_button.text = "EQUIPADA"
+				_buy_piece_button.disabled = true
+			else:
+				_buy_piece_button.text = "EQUIPAR GUITARRA"
+				_buy_piece_button.disabled = false
+		else:
+			var price := int(piece.get("priceCoins", 0))
+			_buy_piece_button.text = "COMPRAR (%d COINS)" % price
+			_buy_piece_button.disabled = false
 
 
 func _refresh_stats() -> void:
+	if _game_state == null:
+		return
 	if _stats_coins != null:
 		_stats_coins.text = "COINS %d" % int(_game_state.coins)
 	for stat_name: String in STAT_ORDER:
-		var level := get_stat_level(stat_name)
-		var color: Color = ThemeFactoryScript.STAT_COLORS.get(stat_name, ThemeFactoryScript.TEXT)
+		var lv := get_stat_level(stat_name)
 		var blocks: Array = _stat_blocks.get(stat_name, [])
-		for i in range(blocks.size()):
-			(blocks[i] as ColorRect).color = (
-				color if i < level else ThemeFactoryScript.SILHOUETTE
-			)
-			(blocks[i] as ColorRect).modulate = (
-				Color(1, 1, 1, 1) if i < level else Color(1, 1, 1, 0.85)
-			)
-		var effect_label: Label = _stat_effect_labels.get(stat_name)
-		if effect_label != null:
-			effect_label.text = _stat_effect_text(stat_name, level)
-		var plus: Button = _stat_buttons.get(stat_name)
-		if plus != null:
-			if level >= GameStateScript.STAT_MAX:
-				plus.text = "MAX"
-				plus.disabled = true
+		var col: Color = ThemeFactoryScript.STAT_COLORS.get(stat_name, ThemeFactoryScript.NEON_CYAN)
+		for idx in range(blocks.size()):
+			var seg := blocks[idx] as ColorRect
+			if seg != null:
+				seg.color = col if idx < lv else Color("#1A2236")
+		var eff: Label = _stat_effect_labels.get(stat_name)
+		if eff != null:
+			eff.text = "Lv%d" % lv
+		var btn: Button = _stat_buttons.get(stat_name)
+		if btn != null:
+			if lv >= 10:
+				btn.text = "MÁX"
+				btn.disabled = true
 			else:
-				var cost := int(_game_state.get_upgrade_cost(level))
-				plus.text = "+%d" % cost
-				plus.disabled = int(_game_state.coins) < cost
-
-
-func _stat_effect_text(stat_name: String, level: int) -> String:
-	var steps := level - GameStateScript.STAT_MIN
-	match stat_name:
-		"style":
-			return "Puntos x%.2f" % (1.0 + steps * 0.12)
-		"sound":
-			return "PERFECT x%.2f" % (1.0 + steps * 0.15)
-		"ease":
-			return "±%d ms" % (65 + steps * 5)
-		"precision":
-			return "Daño x%.2f" % maxf(0.4, 1.0 - steps * 0.06)
-	return ""
+				var cost := get_upgrade_cost(stat_name)
+				btn.text = "+%d" % cost
+				btn.disabled = int(_game_state.coins) < cost
 
 
 func _rebuild_carousel() -> void:
 	if _carousel == null:
 		return
-	_clear(_carousel)
+	for child: Node in _carousel.get_children():
+		_carousel.remove_child(child)
+		child.queue_free()
+
 	var unlocked_count := 0
 	for item: Variant in _pieces:
 		if not item is Dictionary:
 			continue
 		var piece: Dictionary = item
-		var piece_id := str(piece.get("id", ""))
-		var unlocked := _is_piece_unlocked(piece_id)
+		var pid := str(piece.get("id", ""))
+		var unlocked := _is_piece_unlocked(pid)
 		if unlocked:
 			unlocked_count += 1
-		_carousel.add_child(_build_piece_card(piece, unlocked))
-	_carousel_count.text = "%d/%d" % [unlocked_count, _pieces.size()]
+		var is_selected := (pid == _selected_piece_id)
+		var is_preview := (pid == _preview_piece_id)
+		var rarity := str(piece.get("rarity", "COMMON")).to_upper()
+		var rcol: Color = ThemeFactoryScript.rarity_color(rarity)
+		var pcol := Color(str(piece.get("color", "#00E5FF")))
 
+		var card := PanelContainer.new()
+		card.custom_minimum_size = Vector2(170, 72)
+		var border := ThemeFactoryScript.GOLD if is_selected else (ThemeFactoryScript.NEON_CYAN if is_preview else rcol)
+		card.add_theme_stylebox_override("panel", _arcade_panel(
+			Color("#101833E6") if unlocked else Color("#080B18B8"),
+			border,
+			2 if (is_selected or is_preview) else 1,
+			12,
+			6
+		))
+		_carousel.add_child(card)
 
-func _build_piece_card(piece: Dictionary, unlocked: bool) -> Button:
-	var piece_id := str(piece.get("id", ""))
-	var rarity := str(piece.get("rarity", "COMMON")).to_upper()
-	var selected := piece_id == _selected_piece_id
-	var border: Color = (
-		ThemeFactoryScript.GOLD if selected
-		else ThemeFactoryScript.rarity_color(rarity) if unlocked
-		else ThemeFactoryScript.BORDER
-	)
+		var vbox := VBoxContainer.new()
+		vbox.add_theme_constant_override("separation", 3)
+		card.add_child(vbox)
 
-	var card := Button.new()
-	card.custom_minimum_size = Vector2(68, 86)
-	card.tooltip_text = str(piece.get("name", piece_id))
-	card.add_theme_stylebox_override(
-		"normal",
-		ThemeFactoryScript.panel_style(
-			ThemeFactoryScript.CARD if unlocked else ThemeFactoryScript.SILHOUETTE,
-			border, 3 if selected else 1, 10, 3
+		var swatch := ColorRect.new()
+		swatch.custom_minimum_size = Vector2(0, 5)
+		swatch.color = pcol
+		vbox.add_child(swatch)
+
+		var cname := _make_single_line_label(str(piece.get("name", pid)), 11, ThemeFactoryScript.TEXT if unlocked else ThemeFactoryScript.MUTED, 18)
+		vbox.add_child(cname)
+
+		var price := int(piece.get("priceCoins", 0))
+		var status_text := "EQUIPADA" if is_selected else ("USAR" if unlocked else "%d COINS" % price)
+		var cbtn := _make_pill_button(
+			status_text,
+			Color("#FFD600") if is_selected else Color("#182447"),
+			Color("#B89600") if is_selected else border,
+			Color("#03040A") if is_selected else ThemeFactoryScript.TEXT,
+			10
 		)
-	)
-	card.add_theme_stylebox_override(
-		"hover",
-		ThemeFactoryScript.panel_style(
-			ThemeFactoryScript.CARD, border, 2, 10, 3
-		)
-	)
-	card.add_theme_stylebox_override(
-		"pressed",
-		ThemeFactoryScript.panel_style(
-			ThemeFactoryScript.SILHOUETTE, ThemeFactoryScript.GOLD, 2, 10, 3
-		)
-	)
-	card.pressed.connect(select_piece.bind(piece_id))
+		cbtn.custom_minimum_size = Vector2(0, 28)
+		cbtn.pressed.connect(func() -> void: _on_piece_card_pressed(pid))
+		vbox.add_child(cbtn)
 
-	var content := VBoxContainer.new()
-	content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	content.offset_left = 3
-	content.offset_top = 3
-	content.offset_right = -3
-	content.offset_bottom = -3
-	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	content.add_theme_constant_override("separation", 1)
-	card.add_child(content)
+	if _carousel_count != null:
+		_carousel_count.text = "%d/%d" % [unlocked_count, _pieces.size()]
 
-	var texture := TextureRect.new()
-	texture.custom_minimum_size = Vector2(0, 54)
-	texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	texture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	texture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var image_path := str(piece.get("imagePath", ""))
-	if ResourceLoader.exists(image_path):
-		texture.texture = load(image_path) as Texture2D
-	texture.modulate = Color(1, 1, 1, 1) if unlocked else Color(0.12, 0.12, 0.14, 0.55)
-	content.add_child(texture)
-
-	var footer := ThemeFactoryScript.make_label(
-		rarity if unlocked else "NV%d" % int(piece.get("unlockLevel", 1)),
-		7,
-		ThemeFactoryScript.rarity_color(rarity) if unlocked else ThemeFactoryScript.MUTED
-	)
-	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	footer.autowrap_mode = TextServer.AUTOWRAP_OFF
-	footer.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	content.add_child(footer)
-	return card
-
-
-# ---------------------------------------------------------------------------
-# Refresh — setlist
-# ---------------------------------------------------------------------------
 
 func _refresh_setlist() -> void:
-	if _setlist_box == null or _game_state == null:
-		return
-	_clear(_setlist_box)
-	_song_star_rows.clear()
-	_song_play_buttons.clear()
-	_song_unlock_buttons.clear()
-	_song_difficulty_buttons.clear()
-	_song_panels.clear()
-
-	for item: Variant in _songs:
-		if not item is Dictionary:
+	for song_item: Variant in _songs:
+		if not song_item is Dictionary:
 			continue
-		_setlist_box.add_child(_build_song_card(item))
+		var song: Dictionary = song_item
+		var song_id := str(song.get("songId", ""))
+		var is_sel := (song_id == _selected_song_id)
 
+		var stars := get_song_stars(song_id, _selected_difficulty)
+		var star_nodes: Array = _song_star_rows.get(song_id, [])
+		for i in range(star_nodes.size()):
+			var snode: Variant = star_nodes[i]
+			if snode != null and snode.has_method("set_filled"):
+				snode.set_filled(i < stars)
 
-func _build_song_card(song: Dictionary) -> PanelContainer:
-	var song_id := str(song.get("songId", ""))
-	var available: Array = song.get("difficulties", [])
-	var unlocked: bool = _game_state.is_song_unlocked(song_id)
-	var selected := song_id == _selected_song_id
-	var accent := Color.from_string(str(song.get("color", "#F59E0B")), ThemeFactoryScript.ACCENT)
-	var border := accent if selected else Color(ThemeFactoryScript.BORDER, 0.35)
-	if not unlocked:
-		border = Color(ThemeFactoryScript.BORDER, 0.20)
-
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override(
-		"panel",
-		ThemeFactoryScript.panel_style(
-			Color(ThemeFactoryScript.CARD), border, 3 if selected else 1, 12, 8
-		)
-	)
-	panel.gui_input.connect(_on_song_panel_input.bind(song_id))
-	panel.mouse_entered.connect(_on_song_panel_hover.bind(song_id, true))
-	panel.mouse_exited.connect(_on_song_panel_hover.bind(song_id, false))
-	panel.set_meta("neon_glow", 1.0 if selected else 0.0)
-	_song_panels[song_id] = panel
-
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 4)
-	panel.add_child(box)
-
-	var title_row := HBoxContainer.new()
-	title_row.add_theme_constant_override("separation", 8)
-	box.add_child(title_row)
-	var title := ThemeFactoryScript.make_label(
-		str(song.get("title", song_id)), 14,
-		accent if unlocked else ThemeFactoryScript.MUTED
-	)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	title_row.add_child(title)
-
-	var genre := ThemeFactoryScript.make_badge(
-		str(song.get("genreTag", "ROCK")), accent
-	)
-	genre.add_theme_font_size_override("font_size", 8)
-	genre.custom_minimum_size = Vector2(96, 18)
-	title_row.add_child(genre)
-
-	var star_row := HBoxContainer.new()
-	star_row.add_theme_constant_override("separation", 2)
-	star_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	title_row.add_child(star_row)
-	var record: int = int(_game_state.get_best_song_stars(song_id))
-	var star_nodes: Array = []
-	for index in range(3):
-		var star := VectorStarScript.new(18.0, index < record)
-		star.custom_minimum_size = Vector2(20, 20)
-		star.size = Vector2(20, 20)
-		star_row.add_child(star)
-		star_nodes.append(star)
-	_song_star_rows[song_id] = star_nodes
-
-	var meta := ThemeFactoryScript.make_label(
-		"%d BPM · NV %d%s" % [
-			int(song.get("bpm", 0)),
-			int(song.get("unlockLevel", 1)),
-			"" if unlocked else " · BLOQUEADA",
-		],
-		9,
-		ThemeFactoryScript.MUTED
-	)
-	meta.autowrap_mode = TextServer.AUTOWRAP_OFF
-	meta.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	box.add_child(meta)
-
-	var action_row := HBoxContainer.new()
-	action_row.add_theme_constant_override("separation", 4)
-	box.add_child(action_row)
-
-	var difficulty_row := HBoxContainer.new()
-	difficulty_row.add_theme_constant_override("separation", 3)
-	difficulty_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	action_row.add_child(difficulty_row)
-	var per_song_buttons: Dictionary = {}
-	for difficulty: String in DIFFICULTY_ORDER:
-		var available_here := available.has(difficulty)
-		var button := ThemeFactoryScript.make_button(
-			str(DIFFICULTY_LABELS.get(difficulty, difficulty.to_upper())),
-			"ghost"
-		)
-		button.add_theme_font_size_override("font_size", 9)
-		button.custom_minimum_size = Vector2(0, 26)
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.disabled = not available_here
-		button.set_meta("difficulty", difficulty)
-		if available_here:
-			button.pressed.connect(set_song_difficulty.bind(song_id, difficulty))
-		var selected_difficulty := (
-			song_id == _selected_song_id and _selected_difficulty == difficulty
-		)
-		button.add_theme_stylebox_override(
-			"normal",
-			ThemeFactoryScript.panel_style(
-				Color(accent, 0.22) if selected_difficulty else Color(0, 0, 0, 0),
-				accent if selected_difficulty else Color(ThemeFactoryScript.BORDER, 0.28),
-				2 if selected_difficulty else 1,
-				8, 2
+		var btn: Button = _song_play_buttons.get(song_id)
+		if btn != null:
+			btn.text = "ELEGIDA" if is_sel else "ELEGIR"
+			_apply_pill_style(
+				btn,
+				Color("#FFD600") if is_sel else Color("#1C294D"),
+				Color("#B89600") if is_sel else Color("#3D5596"),
+				Color("#03040A") if is_sel else ThemeFactoryScript.TEXT
 			)
-		)
-		difficulty_row.add_child(button)
-		per_song_buttons[difficulty] = button
-	_song_difficulty_buttons[song_id] = per_song_buttons
 
-	var play := ThemeFactoryScript.make_button("TOCAR", "primary")
-	play.add_theme_font_size_override("font_size", 11)
-	play.custom_minimum_size = Vector2(80, 28)
-	play.disabled = not unlocked
-	play.pressed.connect(_on_song_play_pressed.bind(song_id))
-	action_row.add_child(play)
-	_song_play_buttons[song_id] = play
-
-	if int(song.get("unlockCost", 0)) > 0 and not _game_state.unlocked_songs.has(song_id):
-		var unlock := ThemeFactoryScript.make_button(
-			"%d c" % int(song.get("unlockCost", 0)), "secondary"
-		)
-		unlock.add_theme_font_size_override("font_size", 9)
-		unlock.custom_minimum_size = Vector2(58, 28)
-		unlock.disabled = int(_game_state.level) < int(song.get("unlockLevel", 1))
-		unlock.pressed.connect(_on_song_unlock_pressed.bind(song_id))
-		action_row.add_child(unlock)
-		_song_unlock_buttons[song_id] = unlock
-
-	return panel
+	var sel_song := get_song(_selected_song_id)
+	if _selected_song_title != null:
+		_selected_song_title.text = str(sel_song.get("title", "Selecciona una canción"))
+	if _selected_song_meta != null:
+		_selected_song_meta.text = "%s · %s · %d BPM" % [
+			str(sel_song.get("artist", "")),
+			str(sel_song.get("genre", "")),
+			int(sel_song.get("bpm", 120)),
+		]
+	var sel_piece := get_selected_piece()
+	if _selected_song_guitar != null:
+		_selected_song_guitar.text = "Guitarra: %s" % str(sel_piece.get("name", ""))
 
 
-## Repaints the top mode / difficulty selectors and the song cards without
-## rebuilding the whole list.
 func _refresh_selectors() -> void:
-	for mode: String in MODE_ORDER:
-		var button: Button = _mode_buttons.get(mode)
-		if button == null:
-			continue
-		var selected := _selected_mode == mode
-		button.add_theme_stylebox_override(
-			"normal",
-			ThemeFactoryScript.panel_style(
-				Color(ThemeFactoryScript.NEON_CYAN, 0.24 if selected else 0.0),
-				ThemeFactoryScript.NEON_CYAN if selected
-				else Color(ThemeFactoryScript.BORDER, 0.30),
-				2 if selected else 1, 12, 6
-			)
+	for mode: String in _mode_buttons.keys():
+		var mbtn: Button = _mode_buttons[mode]
+		var active := (mode == _selected_mode)
+		_apply_pill_style(
+			mbtn,
+			Color("#00E5FF") if active else Color("#151F3D"),
+			Color("#0088AA") if active else Color("#2C3E70"),
+			Color("#03040A") if active else ThemeFactoryScript.TEXT
 		)
-		button.add_theme_color_override(
-			"font_color",
-			ThemeFactoryScript.GOLD if selected else ThemeFactoryScript.TEXT
-		)
-	var song := get_song(_selected_song_id)
-	var available: Array = song.get("difficulties", [])
-	for difficulty: String in DIFFICULTY_ORDER:
-		var button: Button = _global_difficulty_buttons.get(difficulty)
-		if button == null:
-			continue
-		var is_available := available.has(difficulty)
-		var selected := _selected_difficulty == difficulty
-		button.disabled = not is_available
-		var accent := Color.from_string(
-			str(song.get("color", "#F59E0B")), ThemeFactoryScript.ACCENT
-		)
-		button.add_theme_stylebox_override(
-			"normal",
-			ThemeFactoryScript.panel_style(
-				Color(accent, 0.22 if selected else 0.0),
-				accent if selected else Color(ThemeFactoryScript.BORDER, 0.30),
-				2 if selected else 1, 10, 5
-			)
-		)
-		button.add_theme_color_override(
-			"font_color",
-			accent if selected else ThemeFactoryScript.TEXT
+	for diff: String in _global_difficulty_buttons.keys():
+		var dbtn: Button = _global_difficulty_buttons[diff]
+		var active := (diff == _selected_difficulty)
+		var dcol := Color(DIFFICULTY_COLORS[diff])
+		_apply_pill_style(
+			dbtn,
+			dcol if active else Color("#151F3D"),
+			dcol.darkened(0.35) if active else dcol,
+			Color("#03040A") if active else ThemeFactoryScript.TEXT
 		)
 
 
 func _refresh_big_play() -> void:
-	if _big_play_button == null or _game_state == null:
-		return
-	var song := get_song(_selected_song_id)
-	var unlocked: bool = not song.is_empty() and bool(_game_state.is_song_unlocked(_selected_song_id))
-	var label := "¡TOCAR AHORA!"
-	if not song.is_empty():
-		label += " · %s · %s" % [
-			str(DIFFICULTY_LABELS.get(_selected_difficulty, "NORMAL")),
-			str(MODE_SHORT_LABELS.get(_selected_mode, "COMPLETO")),
-		]
-	_big_play_button.text = label
-	_big_play_button.disabled = not unlocked
-	_big_play_button.add_theme_stylebox_override(
-		"normal",
-		ThemeFactoryScript.panel_style(
-			ThemeFactoryScript.GOLD if unlocked else ThemeFactoryScript.SILHOUETTE,
-			ThemeFactoryScript.NEON_CYAN if unlocked else ThemeFactoryScript.MUTED,
-			3, 16, 10
-		)
-	)
-	if unlocked and (_play_pulse_tween == null or not _play_pulse_tween.is_valid()):
-		_start_play_pulse()
-
-
-func _start_play_pulse() -> void:
 	if _big_play_button == null:
 		return
-	if _play_pulse_tween != null and _play_pulse_tween.is_valid():
-		_play_pulse_tween.kill()
-	_big_play_button.pivot_offset = Vector2(0, 0)
-	_play_pulse_tween = create_tween().set_loops()
-	_play_pulse_tween.tween_property(
-		_big_play_button, "modulate", Color(1.0, 1.0, 1.0, 1.0), 0.55
-	)
-	_play_pulse_tween.tween_property(
-		_big_play_button, "modulate", Color(1.16, 1.10, 0.55, 1.0), 0.55
-	)
+	var song := get_song(_selected_song_id)
+	_big_play_button.disabled = song.is_empty() or _selected_piece_id.is_empty()
 
 
-func _set_tab(tab: String) -> void:
-	_active_tab = tab
-	if _setlist_header != null:
-		_setlist_header.add_theme_color_override(
-			"font_color",
-			ThemeFactoryScript.GOLD if tab == "setlist" else ThemeFactoryScript.NEON_CYAN
-		)
-	if tab == "setlist" and _setlist_scroll != null:
-		_setlist_scroll.scroll_vertical = 0
-
-
-## Neon glow when the pointer crosses a vinyl/poster song card.
-func _on_song_panel_hover(song_id: String, hovered: bool) -> void:
-	var panel: PanelContainer = _song_panels.get(song_id)
-	if panel == null or not is_instance_valid(panel):
-		return
-	var song := get_song(song_id)
-	var accent := Color.from_string(
-		str(song.get("color", "#F59E0B")), ThemeFactoryScript.ACCENT
-	)
-	var selected := song_id == _selected_song_id
-	var glow := 1.0 if (hovered or selected) else 0.0
-	panel.set_meta("neon_glow", glow)
-	var border := accent if (hovered or selected) \
-		else Color(ThemeFactoryScript.BORDER, 0.35)
-	var bg := ThemeFactoryScript.CARD
-	if hovered:
-		bg = ThemeFactoryScript.CARD.lightened(0.10)
-		border = accent.lightened(0.25)
-	panel.add_theme_stylebox_override(
-		"panel",
-		ThemeFactoryScript.panel_style(
-			Color(bg, 0.92), border, 3 if (hovered or selected) else 1, 12, 8
-		)
-	)
-	panel.modulate = Color(1.10, 1.06, 0.92, 1.0) if hovered else Color.WHITE
-
-
-func _on_global_difficulty_pressed(difficulty: String) -> void:
-	if _selected_song_id.is_empty():
-		return
-	set_song_difficulty(_selected_song_id, difficulty)
-
-
-func _on_song_panel_input(event: InputEvent, song_id: String) -> void:
-	if event is InputEventMouseButton:
-		var mouse := event as InputEventMouseButton
-		if mouse.button_index == MOUSE_BUTTON_LEFT and mouse.pressed:
-			select_song(song_id)
-
-
-func _on_song_play_pressed(song_id: String) -> void:
-	select_song(song_id)
-	request_play()
-
-
-func _on_big_play_pressed() -> void:
-	show_setlist_tab()
-	request_play()
-
-
-func _on_song_unlock_pressed(song_id: String) -> void:
+func _refresh_profile_tab() -> void:
 	if _game_state == null:
 		return
-	var result: Dictionary = _game_state.unlock_song(song_id)
-	if bool(result.get("ok", false)):
-		_feedback_label.text = "Canción desbloqueada · -%d coins" % int(result.get("cost", 0))
-		refresh()
-	else:
-		_feedback_label.text = "No se pudo desbloquear: %s" % str(result.get("reason", ""))
+	if _profile_rank_label != null:
+		var lv := int(_game_state.level)
+		var rank := "LEYENDA DEL ESTADIO" if lv >= 8 else ("GUITARRISTA PRO" if lv >= 4 else "PROMESA DEL ROCK")
+		_profile_rank_label.text = "NIVEL %d · %s" % [lv, rank]
+	if _profile_stats_label != null:
+		_profile_stats_label.text = (
+			"XP acumulada: %d\n" % int(_game_state.xp)
+			+ "Coins disponibles: %d\n" % int(_game_state.coins)
+			+ "Partidas completadas: %d\n" % int(_game_state.runs_completed)
+			+ "Puntaje histórico total: %d\n" % int(_game_state.total_score)
+			+ "Guitarras en Armería 3D: %d / %d" % [_game_state.pieces_collected.size(), GameStateScript.COLLECTION_TOTAL]
+		)
+	if _profile_coupons_box != null:
+		for c: Node in _profile_coupons_box.get_children():
+			_profile_coupons_box.remove_child(c)
+			c.queue_free()
+		for code: String in COUPON_DESCRIPTIONS.keys():
+			var unlocked: bool = _game_state.unlocked_coupons.has(code)
+			var card := PanelContainer.new()
+			card.add_theme_stylebox_override("panel", _arcade_panel(
+				Color("#101833E6") if unlocked else Color("#080B18B8"),
+				ThemeFactoryScript.GOLD if unlocked else Color("#2B3550"),
+				2 if unlocked else 1,
+				14,
+				10
+			))
+			var row := HBoxContainer.new()
+			card.add_child(row)
+			var info := VBoxContainer.new()
+			info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(info)
+			info.add_child(ThemeFactoryScript.make_label(
+				code if unlocked else "CUPÓN BLOQUEADO",
+				14,
+				ThemeFactoryScript.GOLD if unlocked else ThemeFactoryScript.MUTED
+			))
+			info.add_child(ThemeFactoryScript.make_label(COUPON_DESCRIPTIONS[code], 11, ThemeFactoryScript.TEXT))
+			var status := ThemeFactoryScript.make_label(
+				"ACTIVO" if unlocked else "BLOQUEADO",
+				11,
+				Color("#00F56B") if unlocked else ThemeFactoryScript.MUTED
+			)
+			row.add_child(status)
+			_profile_coupons_box.add_child(card)
+
+
+func _populate_coupons() -> void:
+	if _coupon_list == null or _game_state == null:
+		return
+	for c: Node in _coupon_list.get_children():
+		_coupon_list.remove_child(c)
+		c.queue_free()
+	for code: String in COUPON_DESCRIPTIONS.keys():
+		var unlocked: bool = _game_state.unlocked_coupons.has(code)
+		var lbl := ThemeFactoryScript.make_label(
+			"%s — %s (%s)" % [code, COUPON_DESCRIPTIONS[code], "DESBLOQUEADO" if unlocked else "BLOQUEADO"],
+			13,
+			ThemeFactoryScript.GOLD if unlocked else ThemeFactoryScript.MUTED
+		)
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_coupon_list.add_child(lbl)
 
 
 # ---------------------------------------------------------------------------
-# WebBridge / coupons
+# Helpers & Arcade Styling
 # ---------------------------------------------------------------------------
 
-func _get_web_bridge() -> Variant:
-	return get_node_or_null("/root/WebBridge")
+func _make_single_line_label(text: String, font_size: int, color: Color, min_height: int) -> Label:
+	var lbl := ThemeFactoryScript.make_label(text, font_size, color)
+	lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	lbl.clip_text = true
+	lbl.custom_minimum_size = Vector2(0, min_height)
+	return lbl
+
+
+func _arcade_panel(bg: Color, border: Color, bw: int, radius: int, margin: int) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = border
+	s.set_border_width_all(bw)
+	s.set_corner_radius_all(radius)
+	s.shadow_size = 8
+	s.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	s.content_margin_left = float(margin)
+	s.content_margin_right = float(margin)
+	s.content_margin_top = float(margin)
+	s.content_margin_bottom = float(margin)
+	return s
+
+
+func _make_pill_button(text: String, bg: Color, bevel: Color, fg: Color, font_size: int) -> Button:
+	var btn := Button.new()
+	btn.text = text
+	btn.add_theme_font_size_override("font_size", font_size)
+	_apply_pill_style(btn, bg, bevel, fg)
+	return btn
+
+
+func _apply_pill_style(btn: Button, bg: Color, bevel: Color, fg: Color) -> void:
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = bg
+	normal.border_color = bevel
+	normal.border_width_left = 2
+	normal.border_width_right = 2
+	normal.border_width_top = 2
+	normal.border_width_bottom = 5
+	normal.set_corner_radius_all(14)
+	normal.shadow_size = 5
+	normal.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = bg.lightened(0.12)
+
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = bg.darkened(0.08)
+	pressed.border_width_bottom = 2
+
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_color_override("font_color", fg)
+	btn.add_theme_color_override("font_hover_color", fg)
+	btn.add_theme_color_override("font_pressed_color", fg)
+
+
+func _ensure_selection() -> void:
+	if _game_state != null:
+		if _selected_piece_id.is_empty() or not _is_piece_unlocked(_selected_piece_id):
+			if not _game_state.pieces_collected.is_empty():
+				_selected_piece_id = str(_game_state.pieces_collected[0])
+		if _preview_piece_id.is_empty():
+			_preview_piece_id = _selected_piece_id
+	if _selected_song_id.is_empty() and not _songs.is_empty():
+		var first: Variant = _songs[0]
+		if first is Dictionary:
+			_selected_song_id = str((first as Dictionary).get("songId", ""))
+
+
+func _is_piece_unlocked(piece_id: String) -> bool:
+	if _game_state == null or piece_id.is_empty():
+		return false
+	return bool(_game_state.is_piece_collected(piece_id))
+
+
+func _get_preview_piece() -> Dictionary:
+	var pid := _preview_piece_id if not _preview_piece_id.is_empty() else _selected_piece_id
+	if _game_state != null and not pid.is_empty():
+		return _game_state.get_piece(pid)
+	return {}
 
 
 func _snapshot_notified_coupons() -> void:
-	_notified_coupons.clear()
 	if _game_state == null:
 		return
-	for code: Variant in _game_state.unlocked_coupons:
-		_notified_coupons.append(str(code))
+	_notified_coupons.clear()
+	for code: String in _game_state.unlocked_coupons:
+		_notified_coupons.append(code)
 
 
 func _notify_new_coupons() -> void:
 	if _game_state == null:
 		return
 	var bridge: Variant = _get_web_bridge()
-	for code: Variant in _game_state.unlocked_coupons:
-		var code_text := str(code)
-		if _notified_coupons.has(code_text):
-			continue
-		_notified_coupons.append(code_text)
-		if bridge != null and bridge.has_method("notify_coupon"):
-			bridge.notify_coupon(code_text)
+	for code: String in _game_state.unlocked_coupons:
+		if not _notified_coupons.has(code):
+			_notified_coupons.append(code)
+			if bridge != null and bridge.has_method("notify_coupon_unlocked"):
+				bridge.notify_coupon_unlocked(code)
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-func _ensure_selection() -> void:
-	if _game_state == null:
-		return
-	if _pieces.is_empty():
-		return
-
-	if _selected_piece_id.is_empty() or not _is_piece_unlocked(_selected_piece_id):
-		_selected_piece_id = ""
-		for item: Variant in _pieces:
-			if item is Dictionary and _is_piece_unlocked(str(item.get("id", ""))):
-				_selected_piece_id = str(item.get("id", ""))
-				break
-		if _selected_piece_id.is_empty():
-			_selected_piece_id = str((_pieces[0] as Dictionary).get("id", ""))
-
-	if _selected_song_id.is_empty() or get_song(_selected_song_id).is_empty():
-		for item: Variant in _songs:
-			if not item is Dictionary:
-				continue
-			var song_id := str((item as Dictionary).get("songId", ""))
-			if _game_state.is_song_unlocked(song_id):
-				_selected_song_id = song_id
-				break
-		if _selected_song_id.is_empty() and not _songs.is_empty():
-			_selected_song_id = str((_songs[0] as Dictionary).get("songId", ""))
-		var song := get_song(_selected_song_id)
-		var available: Array = song.get("difficulties", [])
-		if not available.has(_selected_difficulty):
-			_selected_difficulty = str(song.get(
-				"defaultDifficulty",
-				available[0] if not available.is_empty() else "normal"
-			))
-		var modes: Variant = song.get("modes", ["full"])
-		if modes is Array and not (modes as Array).is_empty() \
-				and not (modes as Array).has(_selected_mode):
-			_selected_mode = str(song.get("defaultMode", "full"))
+func _get_web_bridge() -> Variant:
+	return get_node_or_null("/root/WebBridge")
 
 
-func _is_piece_unlocked(piece_id: String) -> bool:
-	if _game_state == null:
-		return false
-	var piece: Dictionary = _game_state.get_piece(piece_id)
-	if piece.is_empty():
-		return false
-	if _game_state.is_piece_collected(piece_id):
-		return true
-	return int(piece.get("unlockLevel", 1)) <= int(_game_state.level)
-
-
-func _on_upgrade_pressed(stat_name: String) -> void:
-	var result := upgrade_stat(stat_name)
-	if _feedback_label == null:
-		return
-	if bool(result.get("ok", false)):
-		_feedback_label.text = "%s mejorado a nivel %d · -%d coins" % [
-			str(ThemeFactoryScript.STAT_LABELS.get(stat_name, stat_name)),
-			int(result.get("level", 1)),
-			int(result.get("cost", 0)),
-		]
-	elif str(result.get("reason", "")) == "insufficient_coins":
-		_feedback_label.text = "Faltan coins para esta mejora."
-	elif str(result.get("reason", "")) == "max_level":
-		_feedback_label.text = "Ese atributo ya está al máximo."
-
-
-func _populate_coupons() -> void:
-	if _coupon_list == null or _game_state == null:
-		return
-	_clear(_coupon_list)
-	var coupons: Array = _game_state.unlocked_coupons
-	if coupons.is_empty():
-		var empty := ThemeFactoryScript.make_label(
-			"Aún no hay cupones.\nConsigue guitarras RARE o LEGENDARY en las runs.",
-			14,
-			ThemeFactoryScript.MUTED
-		)
-		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		_coupon_list.add_child(empty)
-		return
-	for code: Variant in coupons:
-		var code_text := str(code)
-		var panel := PanelContainer.new()
-		panel.add_theme_stylebox_override(
-			"panel",
-			ThemeFactoryScript.panel_style(
-				ThemeFactoryScript.CARD, ThemeFactoryScript.GOLD, 1, 12, 10
-			)
-		)
-		_coupon_list.add_child(panel)
-		var box := VBoxContainer.new()
-		panel.add_child(box)
-		box.add_child(ThemeFactoryScript.make_label(code_text, 16, ThemeFactoryScript.GOLD))
-		box.add_child(
-			ThemeFactoryScript.make_label(
-				str(COUPON_DESCRIPTIONS.get(code_text, "Cupón de tienda")),
-				12,
-				ThemeFactoryScript.MUTED
-			)
-		)
+func _make_xp_bar(fill_color: Color) -> ProgressBar:
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	bar.min_value = 0.0
+	bar.max_value = 100.0
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color("#101628")
+	bg.set_corner_radius_all(5)
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = fill_color
+	fill.set_corner_radius_all(5)
+	bar.add_theme_stylebox_override("background", bg)
+	bar.add_theme_stylebox_override("fill", fill)
+	return bar
 
 
 func _read_json_array(path: String) -> Array:
 	if not FileAccess.file_exists(path):
-		push_error("HangarView: missing %s." % path)
 		return []
-	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		push_error("HangarView: cannot read %s." % path)
-		return []
-	var parsed: Variant = JSON.parse_string(file.get_as_text())
-	file.close()
-	if parsed is Array:
-		return parsed
-	push_error("HangarView: %s must contain a JSON array." % path)
-	return []
-
-
-func _clear(node: Node) -> void:
-	for child: Node in node.get_children():
-		node.remove_child(child)
-		child.queue_free()
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return parsed if parsed is Array else []

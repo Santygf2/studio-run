@@ -39,7 +39,7 @@
       26880,
       43680
     ],
-    "rewardPieceId": "squier_tele_olympic_white",
+    "rewardPieceId": "les_paul_cherry",
     "color": "#FF1E56",
     "audioPath": "res://assets/audio/songs/smoke_on_the_water_full.ogg",
     "backingPath": "res://assets/audio/songs/smoke_on_the_water_full.ogg",
@@ -90,7 +90,7 @@
       19661,
       31949
     ],
-    "rewardPieceId": "fender_strat_black",
+    "rewardPieceId": "flying_v_lightning",
     "color": "#00D4FF",
     "audioPath": "res://assets/audio/songs/back_in_black_full.ogg",
     "backingPath": "res://assets/audio/songs/back_in_black_full.ogg",
@@ -122,8 +122,8 @@
     "firstSound": 0.92,
     "fullStart": 0.0,
     "genreTag": "Glam Rock",
-    "unlockLevel": 2,
-    "unlockCost": 300,
+    "unlockLevel": 1,
+    "unlockCost": 0,
     "difficulties": [
       "easy",
       "normal",
@@ -141,7 +141,7 @@
       23808,
       38688
     ],
-    "rewardPieceId": "fender_strat_sunburst",
+    "rewardPieceId": "explorer_thunder",
     "color": "#FF8A00",
     "audioPath": "res://assets/audio/songs/sweet_child_full.ogg",
     "backingPath": "res://assets/audio/songs/sweet_child_full.ogg",
@@ -173,8 +173,8 @@
     "firstSound": 1.0,
     "fullStart": 0.0,
     "genreTag": "Rock Solo",
-    "unlockLevel": 3,
-    "unlockCost": 600,
+    "unlockLevel": 1,
+    "unlockCost": 0,
     "difficulties": [
       "easy",
       "normal",
@@ -192,7 +192,7 @@
       25344,
       41184
     ],
-    "rewardPieceId": "fender_strat_left_black",
+    "rewardPieceId": "warlock_crimson",
     "color": "#FFE600",
     "audioPath": "res://assets/audio/songs/hotel_california_full.ogg",
     "backingPath": "res://assets/audio/songs/hotel_california_full.ogg",
@@ -224,8 +224,8 @@
     "firstSound": 0.3,
     "fullStart": 0.0,
     "genreTag": "Thrash Metal",
-    "unlockLevel": 4,
-    "unlockCost": 900,
+    "unlockLevel": 1,
+    "unlockCost": 0,
     "difficulties": [
       "easy",
       "normal",
@@ -243,7 +243,7 @@
       26880,
       43680
     ],
-    "rewardPieceId": "gibson_lp_goldtop",
+    "rewardPieceId": "dean_ml_razor",
     "color": "#B026FF",
     "audioPath": "res://assets/audio/songs/master_of_puppets_full.ogg",
     "backingPath": "res://assets/audio/songs/master_of_puppets_full.ogg",
@@ -275,8 +275,8 @@
     "firstSound": 0.22,
     "fullStart": 0.0,
     "genreTag": "Speed Metal",
-    "unlockLevel": 5,
-    "unlockCost": 1200,
+    "unlockLevel": 1,
+    "unlockCost": 0,
     "difficulties": [
       "easy",
       "normal",
@@ -294,7 +294,7 @@
       27034,
       43930
     ],
-    "rewardPieceId": "fender_strat_stage",
+    "rewardPieceId": "ibanez_xiphos_neon",
     "color": "#FF3D00",
     "audioPath": "res://assets/audio/songs/through_the_fire_full.ogg",
     "backingPath": "res://assets/audio/songs/through_the_fire_full.ogg",

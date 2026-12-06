@@ -34,8 +34,14 @@ func update_menu(delta: float, piece: Dictionary = {}) -> void:
 
 
 func enter_menu() -> void:
+	set_armory_mode(false)
 	set_menu_mode(true)
 
 
+func enter_armory() -> void:
+	set_armory_mode(true)
+
+
 func enter_gameplay() -> void:
+	set_armory_mode(false)
 	set_menu_mode(false)

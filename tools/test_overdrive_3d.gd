@@ -108,12 +108,16 @@ func _test_project_and_data() -> void:
 
 	var pieces: Variant = _read_json(PIECES_PATH)
 	if pieces is Array:
-		_eq((pieces as Array).size(), 12, "twelve electric guitars")
+		_eq((pieces as Array).size(), 10, "ten exotic electric guitars")
 		for item: Variant in pieces:
 			if item is Dictionary:
-				_check(FileAccess.file_exists(
-					str((item as Dictionary).get("imagePath", ""))),
-					"%s product image exists" % str((item as Dictionary).get("id", "")))
+				var p: Dictionary = item
+				_check(not str(p.get("shape", "")).is_empty(),
+					"%s has vector shape" % str(p.get("id", "")))
+				_check(p.has("priceCoins"),
+					"%s has priceCoins" % str(p.get("id", "")))
+				_check(not str(p.get("perk", "")).is_empty(),
+					"%s has perk field" % str(p.get("id", "")))
 
 
 func _test_vector_only_ui() -> void:
@@ -186,7 +190,7 @@ func _test_stage3d() -> void:
 		_check(environment.fog_enabled, "neon fog enabled")
 		_eq(int(environment.fog_mode), int(Environment.FOG_MODE_EXPONENTIAL),
 			"fog is exponential for GLES3/WebGL2")
-		_eq(environment.background_color, Color("#060812"),
+		_eq(environment.background_color, Color("#03040A"),
 			"deep cyber-stadium background")
 	stage.set_showcase_piece(piece)
 	stage.update_state(0.016, {
@@ -202,8 +206,8 @@ func _test_stage3d() -> void:
 	_eq(stage.get_spectrum_bands().size(), 4, "four spectrum bands reach the stage")
 	stage.set_overdrive(true)
 	var colors: Dictionary = stage.get_stage_colors()
-	_eq((colors.get("rail") as Color), Color("#FFE600"), "rails turn gold")
-	_eq((colors.get("plasma") as Color), Color("#FFE600"), "plasma turns gold")
+	_eq((colors.get("rail") as Color), Color("#FFD600"), "rails turn gold")
+	_eq((colors.get("plasma") as Color), Color("#FFD600"), "plasma turns gold")
 	_check(stage.get_camera().fov >= 0.0, "camera is usable")
 	stage.trigger_hit(0, "CHORD")
 	stage.trigger_hit(1, "PERFECT")

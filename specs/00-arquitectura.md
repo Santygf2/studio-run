@@ -8,7 +8,7 @@
 
 **Studio Run: Overdrive 3D** es un juego de ritmo estilo *Guitar Flash* en 3D (Godot 4.3 LTS, `1280x720`) integrado como experiencia interactiva dentro de la tienda **Mansión Instrumental** (`../mansion_instrumental/`, ruta `/studio-run`).
 
-- **Propósito:** Ofrecer un juego musical completo con escenario 3D procedural, 6 canciones clásicas de rock/metal en modos `_full` (hasta 5 min) y `_short` (~65 s), armería interna de guitarras comprables con `Coins` y perks pasivos en pista, y un puente opcional hacia la tienda mediante cupones fijos (`STUDIO-RARE-10`, `STUDIO-LEGEND-15`, `STUDIO-HALF-20`) y enlaces opcionales de producto (`productSlug`).
+- **Propósito:** Ofrecer un juego musical completo con escenario 3D procedural, 6 canciones clásicas de rock/metal en modos `_full` (hasta 5 min) y `_short` (~65 s), armería interna de 10 guitarras exóticas comprables con `Coins` como colección visual épica (con campo `perk` preparado para habilidades en Fase 3), y un puente secundario hacia la tienda mediante cupones fijos (`STUDIO-RARE-10`, `STUDIO-LEGEND-15`, `STUDIO-HALF-20`) y enlaces opcionales de producto (`productSlug`).
 - **Separación Economía Interna vs. Tienda:** Las guitarras de la armería se adquieren y mejoran con `Coins` ganadas jugando (no con dinero real). La tienda externa de Mansión Instrumental solo se conecta de forma secundaria vía `WebBridge` y cupones de descuento.
 
 ---
@@ -44,10 +44,10 @@ studio-run/
 │   │   └── FretboardStage3D.gd    # Escenario 3D procedural completo (cámara, láseres, amplis, carriles, notas, partículas)
 │   └── ui/
 │       ├── Main.gd                # Orquestador de vistas (HangarView -> FretboardView -> PostRunView) + Toasts
-│       ├── HangarView.gd          # Armería/Hangar + Setlist de canciones, dificultades y modos
+│       ├── HangarView.gd          # Hub AAA en 3 pestañas: [JUGAR], [ARMERÍA 3D] (modelos .glb) y [PERFIL & PREMIOS]
 │       ├── FretboardView.gd       # HUD 2D + SubViewport 3D + lógica de juicio, sustains, combo y Overdrive x8
 │       ├── PostRunView.gd         # Pantalla de resultados, estrellas vectoriales, rango, desbloqueos y Replay
-│       ├── ThemeFactory.gd        # Paleta cyberpunk-rock (#080A12, #00D4FF, #FF1E56, #FFE600) y StyleBoxFlat
+│       ├── ThemeFactory.gd        # Paleta neón ultra-saturada (#03040A, #FF0055, #00FF66, #00E5FF, #FFD600) y StyleBoxFlat
 │       ├── VectorStar.gd          # Dibujo vectorial de estrellas (sin glifos Unicode)
 │       ├── Shockwave.gd           # Efecto visual de onda expansiva en PostRun
 │       ├── HomeView.gd            # [LEGACY] Vista heredada del MVP roguelite
@@ -60,6 +60,7 @@ studio-run/
 ├── assets/
 │   ├── audio/songs/               # 12 archivos .ogg (_full.ogg y _short.ogg) para Desktop
 │   ├── audio/sfx/                 # studio_noise.ogg, select_common/rare/legendary.ogg
+│   └── models/guitars/            # 4 modelos 3D .glb reales optimizados (stratocaster, lespaul, bajo, acustica)
 │   └── images/                    # Miniaturas de guitarras/productos
 ├── tools/
 │   ├── build_real_songs.py        # Pipeline Python (ffmpeg + numpy) desde raw_songs/ -> .ogg + beatmaps + songs.json
@@ -117,8 +118,8 @@ studio-run/
 ## 4. Deuda Técnica, Mocks y Código Legacy
 
 ### Datos Locales / Pendientes de Migración
-- **Persistencia 100% local:** Actualmente `GameState.gd` y `SaveManager.gd` guardan todo en `localStorage` / `user://save.json`. En el Hito 3 se integrará sincronización HTTP REST con **Supabase** (esquema `studio_run`), manteniendo `SaveManager.gd` como modo invitado y caché offline.
-- **Armería y Desbloqueo de Canciones:** `GameState.gd` aún conserva lógica de `unlocked_songs` y `pieces.json` mantiene la estructura inicial de 12 guitarras orientadas a tienda. En el Hito 1 se migrará hacia una armería interna completa con Coins, perks pasivos y las 6 canciones/4 dificultades desbloqueadas desde el inicio.
+- **Persistencia 100% local:** Actualmente `GameState.gd` y `SaveManager.gd` guardan todo en `localStorage` / `user://save.json`. En la Fase 3 (`04-supabase-cloud-sync`) se integrará sincronización HTTP REST con **Supabase** usando el esquema unificado **`mansion`**, manteniendo `SaveManager.gd` como modo invitado y caché offline.
+- **Armería 3D con Modelos `.glb` Reales:** `data/pieces.json` define 10 guitarras exóticas comprables con `Coins` usando modelos `.glb` reales (`assets/models/guitars/`) con variantes PBR (`StandardMaterial3D` metálico/rim/emisión) y navegación AAA en 3 pestañas (`JUGAR`, `ARMERÍA 3D`, `PERFIL & PREMIOS`). `VectorGuitar.gd` queda fuera del flujo visual activo.
 
 ### Código y Documentación Legacy (Candidato a Retiro Futuro)
 Los siguientes archivos pertenecen al MVP roguelite 9:16 anterior y **no forman parte del flujo activo de Overdrive 3D** (se conservan temporalmente sin borrar):

@@ -4,46 +4,46 @@ extends RefCounted
 ## "Mansión Instrumental" visual language for Studio Run.
 ## Everything is code-built so the project never depends on external assets.
 
-const BG := Color("#080A12")
-const CARD := Color("#111625CC")
-const BORDER := Color("#00D4FF")
+const BG := Color("#03040A")
+const CARD := Color("#0A0D18D9")
+const BORDER := Color("#00E5FF")
 const TEXT := Color("#F4F7FF")
 const MUTED := Color("#8FA2C7")
-const ACCENT := Color("#FFE600")
-const DANGER := Color("#FF1E56")
-const SILHOUETTE := Color("#0B0F1A")
+const ACCENT := Color("#FFD600")
+const DANGER := Color("#FF0055")
+const SILHOUETTE := Color("#060812")
 
 ## Overdrive 3D cyberpunk-rock palette.
-const NEON_CYAN := Color("#00D4FF")
-const NEON_MAGENTA := Color("#FF1E56")
-const GOLD := Color("#FFE600")
+const NEON_CYAN := Color("#00E5FF")
+const NEON_MAGENTA := Color("#FF0055")
+const GOLD := Color("#FFD600")
 const AMBER := Color("#F59E0B")
-const DARK_DEEP := Color("#080A12")
-const PANEL_TRANSLUCENT := Color("#111625CC")
+const DARK_DEEP := Color("#03040A")
+const PANEL_TRANSLUCENT := Color("#0A0D18D9")
 
 const RARITY_COLORS := {
 	"COMMON": Color("#6B7280"),
-	"UNCOMMON": Color("#00D4FF"),
+	"UNCOMMON": Color("#00E5FF"),
 	"RARE": Color("#B026FF"),
-	"LEGENDARY": Color("#FFE600"),
+	"LEGENDARY": Color("#FFD600"),
 }
 
 ## Guitar Flash Edition neon lane palette and two-handed keyboard labels.
 const LANE_COLORS := [
-	Color("#FF1E56"),  # Rojo neón (A · mano izquierda)
+	Color("#FF0055"),  # Rojo neón (A · mano izquierda)
 	Color("#00FF66"),  # Verde neón (S · mano izquierda)
-	Color("#00D4FF"),  # Azul cian (J · mano derecha)
-	Color("#FFE600"),  # Amarillo/oro (K · mano derecha)
+	Color("#00E5FF"),  # Azul neón (J · mano derecha)
+	Color("#FFD600"),  # Dorado neón (K · mano derecha)
 ]
 const LANE_KEYS := ["A", "S", "J", "K"]
-const OVERDRIVE_GOLD := Color("#FFE600")
-const OVERDRIVE_CYAN := Color("#00D4FF")
+const OVERDRIVE_GOLD := Color("#FFD600")
+const OVERDRIVE_CYAN := Color("#00E5FF")
 const OVERDRIVE_FLAME := Color("#FF8A00")
 const STAT_COLORS := {
-	"style": Color("#FFE600"),
-	"sound": Color("#00D4FF"),
+	"style": Color("#FFD600"),
+	"sound": Color("#00E5FF"),
 	"ease": Color("#00FF66"),
-	"precision": Color("#FF1E56"),
+	"precision": Color("#FF0055"),
 }
 const STAT_LABELS := {
 	"style": "STYLE",

@@ -624,21 +624,24 @@ func _build_right(panel: PanelContainer) -> void:
 	unlock_box.add_child(unlock_title)
 	if not _new_pieces().is_empty():
 		var piece := _piece_data(str(_new_pieces()[0]))
-		var image := TextureRect.new()
-		image.custom_minimum_size = Vector2(0, 150)
-		image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		image.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var image_path := str(piece.get("imagePath", ""))
-		if ResourceLoader.exists(image_path):
-			image.texture = load(image_path) as Texture2D
-		unlock_box.add_child(image)
+		var rarity_badge := ThemeFactoryScript.make_label(
+			str(piece.get("rarity", "COMMON")).to_upper(),
+			12,
+			ThemeFactoryScript.rarity_color(str(piece.get("rarity", "COMMON")))
+		)
+		rarity_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		unlock_box.add_child(rarity_badge)
 		var piece_name := ThemeFactoryScript.make_label(
-			str(piece.get("name", "Guitarra eléctrica")), 13, ThemeFactoryScript.TEXT
+			str(piece.get("name", "Guitarra eléctrica")), 14, ThemeFactoryScript.TEXT
 		)
 		piece_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		piece_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		unlock_box.add_child(piece_name)
+		var finish_lbl := ThemeFactoryScript.make_label(
+			str(piece.get("woodFinish", "")), 11, ThemeFactoryScript.MUTED
+		)
+		finish_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		unlock_box.add_child(finish_lbl)
 	else:
 		var empty := ThemeFactoryScript.make_label(
 			"Consigue 1 estrella para desbloquear la guitarra de esta canción.",
@@ -689,6 +692,7 @@ func _build_right(panel: PanelContainer) -> void:
 	_store_button = ThemeFactoryScript.make_button("VER GUITARRA EN TIENDA", "secondary")
 	_store_button.add_theme_font_size_override("font_size", 11)
 	_store_button.custom_minimum_size = Vector2(0, 50)
+	_store_button.visible = false
 	_store_button.pressed.connect(press_store)
 	grid.add_child(_store_button)
 
@@ -751,20 +755,16 @@ func _build_unlock_modal() -> void:
 
 	if not _new_pieces().is_empty():
 		var piece := _piece_data(str(_new_pieces()[0]))
-		var image := TextureRect.new()
-		image.custom_minimum_size = Vector2(0, 300)
-		image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		var image_path := str(piece.get("imagePath", ""))
-		if ResourceLoader.exists(image_path):
-			image.texture = load(image_path) as Texture2D
-		box.add_child(image)
-
 		var name_label := ThemeFactoryScript.make_label(
-			str(piece.get("name", "Guitarra eléctrica")), 18, ThemeFactoryScript.TEXT
+			str(piece.get("name", "Guitarra eléctrica")), 20, ThemeFactoryScript.TEXT
 		)
 		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		box.add_child(name_label)
+		var finish_label := ThemeFactoryScript.make_label(
+			str(piece.get("woodFinish", "")), 13, ThemeFactoryScript.MUTED
+		)
+		finish_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		box.add_child(finish_label)
 		var rarity := str(piece.get("rarity", "COMMON")).to_upper()
 		var rarity_label := ThemeFactoryScript.make_label(
 			rarity, 14, ThemeFactoryScript.rarity_color(rarity)

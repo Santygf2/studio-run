@@ -39,6 +39,7 @@ const PREVIEW_DUCK_DB := -14.0
 const PREVIEW_VOLUME_DB := -2.0
 const NOISE_GAIN := 0.55
 const SFX_VOLUME_DB := -6.0
+const MISS_SFX_VOLUME_DB := -9.0
 
 ## Guitar Flash Edition: one backing + one lead loop per song.
 const SONG_BACKING_FORMAT := "res://assets/audio/songs/backing_%s.ogg"
@@ -201,6 +202,8 @@ var _broken_bus_index := -1
 var _noise_player: AudioStreamPlayer
 var _preview_player: AudioStreamPlayer
 var _sfx_player: AudioStreamPlayer
+var _miss_sfx_player: AudioStreamPlayer
+var _miss_sfx_stream: AudioStreamWAV
 
 var _backing_player: AudioStreamPlayer
 var _instrument_player: AudioStreamPlayer
@@ -815,6 +818,8 @@ func stop_all() -> void:
 		_noise_player.stop()
 	if _sfx_player != null:
 		_sfx_player.stop()
+	if _miss_sfx_player != null:
+		_miss_sfx_player.stop()
 	_running = false
 	_master_pos = 0.0
 	_volume_factor = 1.0
@@ -970,6 +975,47 @@ func play_select_sfx(rarity: String) -> void:
 	_sfx_player.play(0.0)
 
 
+## Plays a short, soft muted-string thud at -9 dB on a miss or empty tap.
+func play_miss_sfx() -> void:
+	_ensure_ready()
+	if _miss_sfx_player == null:
+		return
+	if _miss_sfx_stream == null:
+		_miss_sfx_stream = _build_miss_sfx_stream()
+	_miss_sfx_player.stream = _miss_sfx_stream
+	_miss_sfx_player.volume_db = MISS_SFX_VOLUME_DB
+	_miss_sfx_player.stop()
+	_miss_sfx_player.play(0.0)
+
+
+func get_miss_sfx_player() -> AudioStreamPlayer:
+	return _miss_sfx_player
+
+
+func _build_miss_sfx_stream() -> AudioStreamWAV:
+	var sample_rate := 22050
+	var duration := 0.11
+	var count := int(sample_rate * duration)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	for i in range(count):
+		var t := float(i) / float(sample_rate)
+		var env := exp(-t * 38.0) * minf(1.0, t / 0.004)
+		var tone := (
+			sin(TAU * 112.0 * t) * 0.55
+			+ sin(TAU * 168.0 * t) * 0.25
+			+ sin(TAU * 83.0 * t) * 0.20
+		)
+		var sample := clampi(int(round(tone * env * 22000.0)), -32767, 32767)
+		data.encode_s16(i * 2, sample)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sample_rate
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+
 # ---------------------------------------------------------------------------
 # Getters (UI / tests)
 # ---------------------------------------------------------------------------
@@ -1097,6 +1143,8 @@ func _ensure_aux_players() -> void:
 		_preview_player = _create_player()
 	if _sfx_player == null:
 		_sfx_player = _create_player()
+	if _miss_sfx_player == null:
+		_miss_sfx_player = _create_player()
 
 
 func _ensure_track_players() -> void:

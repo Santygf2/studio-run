@@ -20,8 +20,8 @@ const NOTE_POOL_SIZE := 56
 const RECEPTOR_KEYS := ["A", "S", "J", "K"]
 const SUSTAIN_MIN_SECONDS := 0.35
 
-const BASE_CAMERA_POSITION := Vector3(0.0, 5.4, 11.2)
-const CAMERA_TARGET := Vector3(0.0, 0.0, -7.0)
+const BASE_CAMERA_POSITION := Vector3(0.0, 3.85, 7.35)
+const CAMERA_TARGET := Vector3(0.0, 0.35, -6.5)
 
 ## WebGL 2 profile. The stage keeps every mesh, light, shader and colour; only
 ## the GPU cost is trimmed so browsers can hold 60 FPS:
@@ -29,7 +29,7 @@ const CAMERA_TARGET := Vector3(0.0, 0.0, -7.0)
 ##     still drawn at 100% resolution),
 ##   * only glow levels 1-2 run, so WebGL 2 skips five extra blur passes,
 ##   * emitters spawn 25% fewer particles at the same look and lifetime.
-const WEB_3D_SCALE := 0.80
+const WEB_3D_SCALE := 0.75
 const WEB_PARTICLE_SCALE := 0.75
 ## Single-threaded Web builds have no headroom for uncapped frame spikes.
 const TARGET_MAX_FPS := 60
@@ -73,6 +73,9 @@ var _world_environment: WorldEnvironment
 var _spectrum: Array = [0.0, 0.0, 0.0, 0.0]
 var _spectrum_energy := 0.0
 var _showcase_root: Node3D
+var _showcase_model_pivot: Node3D
+var _showcase_model_node: Node3D
+var _showcase_loaded_path := ""
 var _showcase_frame_material: StandardMaterial3D
 var _showcase_texture_material: StandardMaterial3D
 var _showcase_aura: MeshInstance3D
@@ -81,14 +84,25 @@ var _showcase_kick := 0.0
 var _gpu_ember: GPUParticles3D
 var _gpu_bursts: Array[GPUParticles3D] = []
 var _receptor_roots: Array[Node3D] = []
+var _receptor_console: Node3D
+var _highway_root: Node3D
 var _menu_mode := false
+var _armory_mode := false
 var _overdrive_was_active := false
 const SHOWCASE_POSITION := Vector3(-4.25, 2.6, 0.6)
+const ARMORY_SHOWCASE_POSITION := Vector3(0.0, 2.25, 1.35)
 
 ## Two-handed A/S/J/K receptors, held sustains, cinematic menu and PostRun
 ## celebration state.
 var _held_lanes: Array = [false, false, false, false]
 var _sustain_lanes: Array = [false, false, false, false]
+var _miss_flash: Array = [0.0, 0.0, 0.0, 0.0]
+var _miss_shake := 0.0
+var _miss_material: StandardMaterial3D
+var _overdrive_rain: CPUParticles3D
+var _overdrive_beams: Array[MeshInstance3D] = []
+var _overdrive_lightning: Array[Dictionary] = []
+var _thunder_flash := 0.0
 var _receptor_core_materials: Array[StandardMaterial3D] = []
 var _sustain_material: StandardMaterial3D
 var _spotlights: Array[Dictionary] = []
@@ -138,12 +152,9 @@ func _apply_web_gpu_profile() -> void:
 		viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 		viewport.scaling_3d_scale = WEB_3D_SCALE
 	if _environment != null:
-		# Keep HDR glow and every colour, but run only the two sharpest levels;
-		# levels 3-7 would add five expensive blur passes in WebGL 2.
-		for level_index in range(7):
-			_environment.set_glow_level(
-				level_index, 1.0 if level_index < 2 else 0.0
-			)
+		# Disable costly RGBA16F HDR bloom passes in WebGL 2 single-threaded;
+		# compensated with saturated emissive materials and additive halos.
+		_environment.glow_enabled = false
 
 
 ## 25% fewer simultaneous particles on Web, same emission shape, lifetime and
@@ -364,37 +375,61 @@ func is_menu_mode() -> bool:
 	return _menu_mode
 
 
-## Updates the 3D showcase when the player equips another guitar (Hangar).
+## Updates the 3D showcase when the player equips another guitar (Hangar / Armory).
 func set_showcase_piece(piece: Dictionary) -> void:
 	_piece = piece.duplicate(true)
-	if _showcase_texture_material == null:
+	if _showcase_root == null:
 		return
-	var image_path := str(piece.get("imagePath", ""))
-	if ResourceLoader.exists(image_path):
-		_showcase_texture_material.albedo_texture = load(image_path) as Texture2D
-		_showcase_texture_material.emission_texture = load(image_path) as Texture2D
 	var rarity_color: Color = ThemeFactoryScript.rarity_color(
 		str(piece.get("rarity", "COMMON"))
 	)
+	var piece_color := Color(str(piece.get("color", "#00E5FF")))
 	if _showcase_frame_material != null:
 		_showcase_frame_material.emission = rarity_color
 		_showcase_frame_material.albedo_color = rarity_color.darkened(0.35)
 	if _showcase_aura_material != null:
-		_showcase_aura_material.albedo_color = Color(rarity_color, 0.30)
+		_showcase_aura_material.albedo_color = Color(piece_color, 0.32)
+	_mount_showcase_glb(piece)
 
 
 ## Hangar mode: keep the concert alive but hide gameplay-only furniture.
 func set_menu_mode(enabled: bool) -> void:
 	_menu_mode = enabled
+	if not enabled:
+		_armory_mode = false
 	for root: Node3D in _receptor_roots:
 		root.visible = not enabled
+	if _receptor_console != null:
+		_receptor_console.visible = not enabled
+	if _highway_root != null:
+		_highway_root.visible = not _armory_mode
 	for entry: Dictionary in _note_pool:
 		if enabled:
 			(entry["root"] as Node3D).visible = false
 	for fret: MeshInstance3D in _frets:
 		fret.visible = not enabled
+	if _showcase_root != null:
+		_showcase_root.visible = enabled or _armory_mode
 	if _camera != null:
-		_camera.fov = 52.0 if enabled else 58.0
+		_camera.fov = 48.0 if _armory_mode else (52.0 if enabled else 58.0)
+
+
+func set_armory_mode(enabled: bool) -> void:
+	_armory_mode = enabled
+	if enabled:
+		_menu_mode = true
+	if _highway_root != null:
+		_highway_root.visible = not enabled
+	if _receptor_console != null:
+		_receptor_console.visible = not _menu_mode
+	if _showcase_root != null:
+		_showcase_root.visible = enabled or _menu_mode
+	if _camera != null:
+		_camera.fov = 46.0 if enabled else (52.0 if _menu_mode else 58.0)
+
+
+func is_armory_mode() -> bool:
+	return _armory_mode
 
 
 ## Updates the whole stage. `state` keys: run_time, active_sustains,
@@ -407,6 +442,12 @@ func update_state(delta: float, state: Dictionary) -> void:
 	_shake = maxf(float(state.get("shake", 0.0)), _shake - delta * 34.0)
 	if _shake < 0.01:
 		_shake = 0.0
+	_miss_shake = maxf(0.0, _miss_shake - delta * 1.5)
+	if _miss_shake < 0.005:
+		_miss_shake = 0.0
+	if _overdrive != _overdrive_was_active:
+		_overdrive_was_active = _overdrive
+		_apply_overdrive_colors()
 
 	var spectrum_value: Variant = state.get("spectrum", _spectrum)
 	if spectrum_value is Array and (spectrum_value as Array).size() >= 4:
@@ -456,6 +497,10 @@ func trigger_hit(lane: int, judgment: String = "PERFECT") -> void:
 		if press_sparks != null:
 			press_sparks.restart()
 			press_sparks.emitting = true
+		var flames := receptor.get("flames") as CPUParticles3D
+		if flames != null:
+			flames.restart()
+			flames.emitting = true
 		if judgment == "CHORD":
 			shake(0.22)
 			_showcase_kick = 1.0
@@ -467,9 +512,11 @@ func trigger_hit(lane: int, judgment: String = "PERFECT") -> void:
 func trigger_miss(lane: int) -> void:
 	if lane < 0 or lane >= LANE_COUNT:
 		return
+	_miss_flash[lane] = 1.0
+	_miss_shake = maxf(_miss_shake, 0.22)
 	if lane < _receptors.size():
 		var receptor: Dictionary = _receptors[lane]
-		receptor["flash"] = 0.45
+		receptor["flash"] = 0.0
 		receptor["press"] = 0.0
 		var press_ring := receptor.get("press_ring") as MeshInstance3D
 		if press_ring != null:
@@ -506,12 +553,13 @@ func _build_lane_materials() -> void:
 	_lane_beam_materials.clear()
 	for lane in range(LANE_COUNT):
 		var color: Color = ThemeFactoryScript.LANE_COLORS[lane]
+		var hdr_color := Color(color.r * 1.55, color.g * 1.55, color.b * 1.55, 1.0)
 		var glow := StandardMaterial3D.new()
 		glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		glow.albedo_color = color
+		glow.albedo_color = hdr_color
 		glow.emission_enabled = true
 		glow.emission = color
-		glow.emission_energy_multiplier = 1.8
+		glow.emission_energy_multiplier = 2.8
 		_lane_materials.append(glow)
 
 		var halo := StandardMaterial3D.new()
@@ -519,14 +567,14 @@ func _build_lane_materials() -> void:
 		halo.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		halo.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 		halo.cull_mode = BaseMaterial3D.CULL_DISABLED
-		halo.albedo_color = Color(color, 0.30)
+		halo.albedo_color = Color(color.r * 1.35, color.g * 1.35, color.b * 1.35, 0.58)
 		_lane_halo_materials.append(halo)
 
 		var beam := StandardMaterial3D.new()
 		beam.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		beam.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		beam.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		beam.albedo_color = Color(color, 0.42)
+		beam.albedo_color = Color(color.r * 1.4, color.g * 1.4, color.b * 1.4, 0.72)
 		_lane_beam_materials.append(beam)
 
 	_metal_ring_material = _make_metal(Color("#D9E4FF"), 0.55, 0.16)
@@ -535,6 +583,11 @@ func _build_lane_materials() -> void:
 	_sustain_material.emission_enabled = true
 	_sustain_material.emission = Color("#FF2A0A")
 	_sustain_material.emission_energy_multiplier = 2.6
+
+	_miss_material = _make_unshaded(Color("#FF1E56"))
+	_miss_material.emission_enabled = true
+	_miss_material.emission = Color("#FF1E56")
+	_miss_material.emission_energy_multiplier = 2.8
 
 	_receptor_core_materials.clear()
 	for lane in range(LANE_COUNT):
@@ -574,6 +627,40 @@ func _make_additive(color: Color) -> StandardMaterial3D:
 	return material
 
 
+func _make_light_beam_material(color: Color) -> ShaderMaterial:
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+uniform vec4 beam_color : source_color = vec4(0.0, 0.9, 1.0, 1.0);
+uniform float intensity = 0.0;
+uniform float beam_height = 7.5;
+
+varying float v_height_t;
+
+void vertex() {
+	// Normalized 0.0 at bottom (receptor) -> 1.0 at top of the tall beam.
+	v_height_t = clamp((VERTEX.y + beam_height * 0.5) / beam_height, 0.0, 1.0);
+}
+
+void fragment() {
+	float v_fade = pow(1.0 - v_height_t, 1.25);
+	float edge = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.15);
+	float core = pow(edge, 2.4) * v_fade;
+	vec3 col = mix(beam_color.rgb * 1.65, vec3(1.0), core * 0.55);
+	ALBEDO = col * (1.35 + 0.95 * intensity);
+	ALPHA = clamp(v_fade * edge * intensity * 1.15, 0.0, 1.0);
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("beam_color", color)
+	mat.set_shader_parameter("intensity", 0.0)
+	mat.set_shader_parameter("beam_height", 7.5)
+	return mat
+
+
 # ---------------------------------------------------------------------------
 # Build — environment, camera, stage
 # ---------------------------------------------------------------------------
@@ -583,49 +670,63 @@ func _build_environment() -> void:
 	_world_environment.name = "StageWorldEnvironment"
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color("#060812")
+	environment.background_color = Color("#03040A")
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color("#32406B")
-	environment.ambient_light_energy = 0.95
-	environment.tonemap_mode = Environment.TONE_MAPPER_ACES
-	# HDR glow / bloom. The neon meshes and additive halos now irradiate.
+	environment.ambient_light_color = Color("#1A2344")
+	environment.ambient_light_energy = 0.72
+	environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	# HDR glow / bloom on Desktop (disabled in WebGL 2 for 60 FPS).
 	environment.glow_enabled = true
-	environment.glow_intensity = 1.15
-	environment.glow_strength = 1.0
-	environment.glow_bloom = 0.22
+	environment.glow_intensity = 1.55
+	environment.glow_strength = 1.25
+	environment.glow_bloom = 0.38
 	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
-	environment.glow_hdr_threshold = 0.75
-	environment.glow_hdr_scale = 2.2
-	environment.glow_hdr_luminance_cap = 12.0
-	# Exponential neon fog. This works on GLES3/WebGL2 (unlike volumetric fog).
+	environment.glow_hdr_threshold = 0.45
+	environment.glow_hdr_scale = 2.5
+	environment.glow_hdr_luminance_cap = 14.0
+	# Vivid arcade neon color grading (works on both Desktop and WebGL 2).
+	environment.adjustment_enabled = true
+	environment.adjustment_brightness = 1.08
+	environment.adjustment_contrast = 1.18
+	environment.adjustment_saturation = 1.48
+	# Subtle deep neon-indigo fog so distant notes stay 100% vivid.
 	environment.fog_enabled = true
 	environment.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	environment.fog_light_color = Color("#0B1030")
-	environment.fog_light_energy = 0.9
-	environment.fog_density = 0.012
+	environment.fog_light_color = Color("#08041C")
+	environment.fog_light_energy = 0.65
+	environment.fog_density = 0.006
 	_environment = environment
 	_world_environment.environment = environment
 	add_child(_world_environment)
 
 	var key_light := DirectionalLight3D.new()
-	key_light.rotation_degrees = Vector3(-52.0, -34.0, 0.0)
-	key_light.light_color = Color("#B9D8FF")
-	key_light.light_energy = 1.15
+	key_light.rotation_degrees = Vector3(-50.0, -30.0, 0.0)
+	key_light.light_color = Color("#E8F2FF")
+	key_light.light_energy = 1.85
 	add_child(key_light)
 
 	var left_wash := OmniLight3D.new()
-	left_wash.position = Vector3(-5.0, 3.8, 0.5)
+	left_wash.position = Vector3(-6.2, 4.2, 0.2)
 	left_wash.light_color = ThemeFactoryScript.NEON_MAGENTA
-	left_wash.light_energy = 2.1
-	left_wash.omni_range = 13.0
+	left_wash.light_energy = 2.6
+	left_wash.omni_range = 15.0
 	add_child(left_wash)
 
 	var right_wash := OmniLight3D.new()
-	right_wash.position = Vector3(5.0, 3.8, 0.5)
+	right_wash.position = Vector3(6.2, 4.2, 0.2)
 	right_wash.light_color = ThemeFactoryScript.NEON_CYAN
-	right_wash.light_energy = 2.1
-	right_wash.omni_range = 13.0
+	right_wash.light_energy = 2.6
+	right_wash.omni_range = 15.0
 	add_child(right_wash)
+
+	var front_rim := SpotLight3D.new()
+	front_rim.position = Vector3(0.0, 6.2, 7.5)
+	front_rim.rotation_degrees = Vector3(-32.0, 0.0, 0.0)
+	front_rim.light_color = Color("#FFFFFF")
+	front_rim.light_energy = 2.4
+	front_rim.spot_range = 18.0
+	front_rim.spot_angle = 48.0
+	add_child(front_rim)
 
 
 func _build_camera() -> void:
@@ -729,21 +830,48 @@ void fragment() {
 		add_child(rail_line)
 		_grid_lines.append(rail_line)
 
-	# Highway surface: dark glossy.
+	# Highway root (hidden in Armory 3D showroom mode so the guitar takes center stage).
+	_highway_root = Node3D.new()
+	_highway_root.name = "HighwayRoot"
+	add_child(_highway_root)
+
+	# Highway surface: dark rosewood/ebony wood-grain shader (WebGL 2 safe).
 	var highway := MeshInstance3D.new()
 	var highway_mesh := BoxMesh.new()
-	highway_mesh.size = Vector3(5.9, 0.10, absf(SPAWN_Z - RECEPTOR_Z) + 2.0)
+	highway_mesh.size = Vector3(5.9, 0.12, absf(SPAWN_Z - RECEPTOR_Z) + 2.0)
 	highway.mesh = highway_mesh
 	highway.position = Vector3(0.0, 0.12, (SPAWN_Z + RECEPTOR_Z) * 0.5)
-	var highway_material := StandardMaterial3D.new()
-	highway_material.albedo_color = Color("#0D1222")
-	highway_material.metallic = 0.75
-	highway_material.roughness = 0.14
+	var wood_shader := Shader.new()
+	wood_shader.code = """
+shader_type spatial;
+render_mode specular_schlick_ggx;
+
+varying vec3 local_pos;
+
+void vertex() {
+	local_pos = VERTEX;
+}
+
+void fragment() {
+	float grain = sin(local_pos.x * 18.0 + sin(local_pos.z * 1.8) * 1.4) * 0.5 + 0.5;
+	float fine = sin(local_pos.x * 52.0 + local_pos.z * 0.6) * 0.5 + 0.5;
+	vec3 dark_wood = vec3(0.055, 0.038, 0.032);
+	vec3 light_wood = vec3(0.115, 0.075, 0.058);
+	ALBEDO = mix(dark_wood, light_wood, grain * 0.65 + fine * 0.35);
+	METALLIC = 0.18;
+	ROUGHNESS = 0.36;
+}
+"""
+	var highway_material := ShaderMaterial.new()
+	highway_material.shader = wood_shader
 	highway.material_override = highway_material
-	add_child(highway)
+	_highway_root.add_child(highway)
 
 	# Chrome side rails + plasma strips.
-	_plasma_material = _make_unshaded(Color(ThemeFactoryScript.NEON_MAGENTA, 0.95))
+	_plasma_material = _make_unshaded(Color(ThemeFactoryScript.NEON_MAGENTA, 0.98))
+	_plasma_material.emission_enabled = true
+	_plasma_material.emission = ThemeFactoryScript.NEON_MAGENTA
+	_plasma_material.emission_energy_multiplier = 2.2
 	for side in [-1.0, 1.0]:
 		var rail := MeshInstance3D.new()
 		var rail_mesh := BoxMesh.new()
@@ -751,97 +879,161 @@ void fragment() {
 		rail.mesh = rail_mesh
 		rail.position = Vector3(side * 3.06, 0.30, (SPAWN_Z + RECEPTOR_Z) * 0.5)
 		rail.material_override = _make_metal(Color("#CFE0FF"), 1.0, 0.10)
-		add_child(rail)
+		_highway_root.add_child(rail)
 
 		var strip := MeshInstance3D.new()
 		var strip_mesh := BoxMesh.new()
-		strip_mesh.size = Vector3(0.045, 0.045, absf(SPAWN_Z - RECEPTOR_Z) + 1.8)
+		strip_mesh.size = Vector3(0.055, 0.055, absf(SPAWN_Z - RECEPTOR_Z) + 1.8)
 		strip.mesh = strip_mesh
 		strip.position = Vector3(side * 3.06, 0.45, (SPAWN_Z + RECEPTOR_Z) * 0.5)
 		strip.material_override = _plasma_material
-		add_child(strip)
+		_highway_root.add_child(strip)
 		_plasma_strips.append(strip)
 
-	# Four glowing strings that vibrate on hits.
+	# Four bright silver-neon strings that vibrate on hits.
+	var silver_string_mat := _make_metal(Color("#E6EEFF"), 1.0, 0.08)
 	for lane in range(LANE_COUNT):
 		var string := MeshInstance3D.new()
 		var string_mesh := CylinderMesh.new()
-		string_mesh.top_radius = 0.014
-		string_mesh.bottom_radius = 0.014
+		string_mesh.top_radius = 0.022
+		string_mesh.bottom_radius = 0.022
 		string_mesh.height = absf(SPAWN_Z - RECEPTOR_Z) + 1.5
-		string_mesh.radial_segments = 6
+		string_mesh.radial_segments = 8
 		string.mesh = string_mesh
 		string.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 		string.position = Vector3(float(LANE_X[lane]), 0.40,
 			(SPAWN_Z + RECEPTOR_Z) * 0.5)
-		string.material_override = _lane_materials[lane]
-		add_child(string)
+		string.material_override = silver_string_mat
+		_highway_root.add_child(string)
 		_strings.append(string)
 
-	# Frets travelling down the neck.
+	# Thick metallic chrome frets travelling down the neck.
+	var fret_metal := _make_metal(Color("#C8D6F0"), 0.95, 0.16)
 	for index in range(26):
 		var fret := MeshInstance3D.new()
 		var fret_mesh := BoxMesh.new()
-		fret_mesh.size = Vector3(5.7, 0.022, 0.055)
+		fret_mesh.size = Vector3(5.76, 0.042, 0.085)
 		fret.mesh = fret_mesh
-		fret.position = Vector3(0.0, 0.18, SPAWN_Z + float(index) * 1.1)
-		var fret_material := _make_unshaded(Color(1.0, 1.0, 1.0, 0.16))
-		fret_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		fret.material_override = fret_material
-		add_child(fret)
+		fret.position = Vector3(0.0, 0.19, SPAWN_Z + float(index) * 1.1)
+		fret.material_override = fret_metal
+		_highway_root.add_child(fret)
 		_frets.append(fret)
 
 
 func _build_amps() -> void:
+	var cabinet_mat := StandardMaterial3D.new()
+	cabinet_mat.albedo_color = Color("#0C0E14")
+	cabinet_mat.metallic = 0.25
+	cabinet_mat.roughness = 0.78
+
+	var grille_mat := _make_metal(Color("#363D4E"), 0.88, 0.28)
+	var gold_logo_mat := StandardMaterial3D.new()
+	gold_logo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gold_logo_mat.albedo_color = ThemeFactoryScript.GOLD
+	gold_logo_mat.emission_enabled = true
+	gold_logo_mat.emission = ThemeFactoryScript.GOLD
+	gold_logo_mat.emission_energy_multiplier = 1.6
+
+	var cone_mat := StandardMaterial3D.new()
+	cone_mat.albedo_color = Color("#05060A")
+	cone_mat.metallic = 0.45
+	cone_mat.roughness = 0.48
+
 	for side in [-1.0, 1.0]:
 		var stack := Node3D.new()
-		stack.position = Vector3(side * 4.55, 0.0, -1.2)
-		stack.rotation_degrees = Vector3(0.0, -side * 14.0, 0.0)
+		stack.name = "MarshallWall_%s" % ("L" if side < 0.0 else "R")
+		stack.position = Vector3(side * 5.65, 0.0, -2.2)
+		stack.rotation_degrees = Vector3(0.0, -side * 18.0, 0.0)
 		add_child(stack)
 
-		for level in range(3):
+		# Side spotlight washing the monumental amp wall.
+		var amp_light := OmniLight3D.new()
+		amp_light.position = Vector3(-side * 1.4, 2.8, 1.8)
+		amp_light.light_color = (
+			ThemeFactoryScript.NEON_CYAN if side < 0.0 else ThemeFactoryScript.NEON_MAGENTA
+		)
+		amp_light.light_energy = 2.4
+		amp_light.omni_range = 8.5
+		stack.add_child(amp_light)
+
+		# 3 monumental levels: Level 0 & 1 have 2x3 = 6 cones each, Level 2 has 1x4 = 4 cones -> 16 cones per wall.
+		var level_configs := [
+			{"y": 0.80, "h": 1.48, "w": 3.10, "rows": 2, "cols": 3},
+			{"y": 2.34, "h": 1.48, "w": 3.10, "rows": 2, "cols": 3},
+			{"y": 3.68, "h": 1.08, "w": 3.10, "rows": 1, "cols": 4},
+		]
+		for level in range(level_configs.size()):
+			var cfg: Dictionary = level_configs[level]
+			var cab_y := float(cfg["y"])
+			var cab_h := float(cfg["h"])
+			var cab_w := float(cfg["w"])
+
 			var cabinet := MeshInstance3D.new()
 			var cabinet_mesh := BoxMesh.new()
-			cabinet_mesh.size = Vector3(1.6, 0.92, 0.75)
+			cabinet_mesh.size = Vector3(cab_w, cab_h, 1.05)
 			cabinet.mesh = cabinet_mesh
-			cabinet.position = Vector3(0.0, 0.55 + float(level) * 0.96, 0.0)
-			var cabinet_material := StandardMaterial3D.new()
-			cabinet_material.albedo_color = Color("#111216")
-			cabinet_material.roughness = 0.82
-			cabinet.material_override = cabinet_material
+			cabinet.position = Vector3(0.0, cab_y, 0.0)
+			cabinet.material_override = cabinet_mat
 			stack.add_child(cabinet)
 
-			# Speaker cones + metallic rings (they throb with the kick).
-			for row in range(2):
-				for column in range(2):
+			# Metallic grille trim frame.
+			var trim_top := MeshInstance3D.new()
+			var trim_mesh := BoxMesh.new()
+			trim_mesh.size = Vector3(cab_w + 0.06, 0.06, 1.10)
+			trim_top.mesh = trim_mesh
+			trim_top.position = Vector3(0.0, cab_y + cab_h * 0.5, 0.0)
+			trim_top.material_override = grille_mat
+			stack.add_child(trim_top)
+
+			# Gold Marshall-style logo emblem on each cabinet.
+			var logo := MeshInstance3D.new()
+			var logo_mesh := BoxMesh.new()
+			logo_mesh.size = Vector3(0.72, 0.11, 0.04)
+			logo.mesh = logo_mesh
+			logo.position = Vector3(0.0, cab_y + cab_h * 0.5 - 0.14, 0.545)
+			logo.material_override = gold_logo_mat
+			stack.add_child(logo)
+
+			# Neon LED strip along cabinet base.
+			var led := MeshInstance3D.new()
+			var led_mesh := BoxMesh.new()
+			led_mesh.size = Vector3(cab_w - 0.18, 0.045, 0.03)
+			led.mesh = led_mesh
+			led.position = Vector3(0.0, cab_y - cab_h * 0.5 + 0.09, 0.54)
+			led.material_override = (
+				_lane_materials[1] if side < 0.0 else _lane_materials[3]
+			)
+			stack.add_child(led)
+
+			# Large throbbing speaker cones + neon rings (16 per wall).
+			var rows := int(cfg["rows"])
+			var cols := int(cfg["cols"])
+			var cone_radius := 0.28 if cols == 3 else 0.25
+			for row in range(rows):
+				for col in range(cols):
+					var x_span := cab_w - 0.85
+					var cx := -x_span * 0.5 + (float(col) / maxf(1.0, float(cols - 1))) * x_span
+					var cy := cab_y - (0.28 if rows == 2 else 0.06) + float(row) * 0.56
 					var cone := MeshInstance3D.new()
 					var cone_mesh := CylinderMesh.new()
-					cone_mesh.top_radius = 0.19
-					cone_mesh.bottom_radius = 0.15
-					cone_mesh.height = 0.06
-					cone_mesh.radial_segments = 14
+					cone_mesh.top_radius = cone_radius
+					cone_mesh.bottom_radius = cone_radius * 0.72
+					cone_mesh.height = 0.08
+					cone_mesh.radial_segments = 16
 					cone.mesh = cone_mesh
 					cone.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-					cone.position = Vector3(
-						-0.36 + float(column) * 0.72,
-						0.34 + float(row) * 0.30 + float(level) * 0.96,
-						0.40
-					)
-					var cone_material := StandardMaterial3D.new()
-					cone_material.albedo_color = Color("#05060A")
-					cone_material.metallic = 0.35
-					cone_material.roughness = 0.55
-					cone.material_override = cone_material
+					cone.position = Vector3(cx, cy, 0.545)
+					cone.material_override = cone_mat
 					stack.add_child(cone)
 
 					var ring := MeshInstance3D.new()
 					var ring_mesh := TorusMesh.new()
-					ring_mesh.inner_radius = 0.17
-					ring_mesh.outer_radius = 0.22
-					ring_mesh.rings = 12
+					ring_mesh.inner_radius = cone_radius * 0.90
+					ring_mesh.outer_radius = cone_radius * 1.12
+					ring_mesh.rings = 16
 					ring_mesh.ring_segments = 6
 					ring.mesh = ring_mesh
-					ring.position = cone.position + Vector3(0.0, 0.0, 0.035)
+					ring.position = cone.position + Vector3(0.0, 0.0, 0.04)
 					ring.material_override = (
 						_lane_materials[2] if side < 0.0 else _lane_materials[0]
 					)
@@ -850,29 +1042,18 @@ func _build_amps() -> void:
 						"node": cone,
 						"ring": ring,
 						"base": cone.position,
-						"phase": float(_amp_cones.size()) * 0.4,
+						"phase": float(_amp_cones.size()) * 0.35,
 					})
-
-			# LED strip on the cabinet face.
-			var led := MeshInstance3D.new()
-			var led_mesh := BoxMesh.new()
-			led_mesh.size = Vector3(1.28, 0.03, 0.02)
-			led.mesh = led_mesh
-			led.position = Vector3(0.0, 0.17 + float(level) * 0.96, 0.385)
-			led.material_override = (
-				_lane_materials[1] if side < 0.0 else _lane_materials[3]
-			)
-			stack.add_child(led)
 
 
 func _build_lasers() -> void:
 	var laser_colors := [
-		ThemeFactoryScript.NEON_CYAN,
-		ThemeFactoryScript.NEON_MAGENTA,
-		ThemeFactoryScript.GOLD,
-		ThemeFactoryScript.NEON_CYAN,
-		ThemeFactoryScript.NEON_MAGENTA,
-		ThemeFactoryScript.GOLD,
+		Color("#FF007F"),
+		Color("#00E5FF"),
+		Color("#B026FF"),
+		Color("#00FF66"),
+		Color("#FFD600"),
+		Color("#FF0055"),
 	]
 	for index in range(6):
 		var pivot := Node3D.new()
@@ -962,67 +1143,51 @@ func _build_spotlights() -> void:
 		})
 
 
-## Floating 3D medallion with the equipped guitar's real product texture.
+## Real 3D GLB guitar showcase on a holographic concert pedestal.
 func _build_showcase() -> void:
 	_showcase_root = Node3D.new()
 	_showcase_root.name = "GuitarShowcase3D"
 	_showcase_root.position = SHOWCASE_POSITION
 	_showcase_root.rotation_degrees = Vector3(-4.0, 24.0, 2.0)
-	_showcase_root.scale = Vector3.ONE * 0.82
+	_showcase_root.scale = Vector3.ONE * 0.85
+	_showcase_root.visible = false
 	add_child(_showcase_root)
 
 	var rarity_color: Color = ThemeFactoryScript.rarity_color(
 		str(_piece.get("rarity", "COMMON"))
 	)
-
-	# Metallic back plate.
-	var frame := MeshInstance3D.new()
-	var frame_mesh := BoxMesh.new()
-	frame_mesh.size = Vector3(2.30, 2.92, 0.12)
-	frame.mesh = frame_mesh
 	_showcase_frame_material = _make_metal(rarity_color, 0.9, 0.18)
 	_showcase_frame_material.emission = rarity_color
 	_showcase_frame_material.emission_energy_multiplier = 0.65
-	frame.material_override = _showcase_frame_material
-	_showcase_root.add_child(frame)
 
-	# Luminous rim.
-	for edge in [
-		{"pos": Vector3(0.0, 1.49, 0.08), "size": Vector3(2.36, 0.045, 0.055)},
-		{"pos": Vector3(0.0, -1.49, 0.08), "size": Vector3(2.36, 0.045, 0.055)},
-		{"pos": Vector3(1.16, 0.0, 0.08), "size": Vector3(0.045, 2.98, 0.055)},
-		{"pos": Vector3(-1.16, 0.0, 0.08), "size": Vector3(0.045, 2.98, 0.055)},
-	]:
-		var rim := MeshInstance3D.new()
-		var rim_mesh := BoxMesh.new()
-		rim_mesh.size = edge["size"]
-		rim.mesh = rim_mesh
-		rim.position = edge["pos"]
-		var rim_material := _make_additive(Color(rarity_color, 0.95))
-		rim.material_override = rim_material
-		_showcase_root.add_child(rim)
+	# Dedicated pivot for the real 3D GLB guitar mesh.
+	_showcase_model_pivot = Node3D.new()
+	_showcase_model_pivot.name = "GuitarModelPivot"
+	_showcase_root.add_child(_showcase_model_pivot)
 
-	# Real product image on an emissive quad.
-	_showcase_texture_material = StandardMaterial3D.new()
-	_showcase_texture_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_showcase_texture_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	_showcase_texture_material.alpha_scissor_threshold = 0.06
-	_showcase_texture_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_showcase_texture_material.emission_enabled = true
-	_showcase_texture_material.emission = Color("#FFFFFF")
-	_showcase_texture_material.emission_energy_multiplier = 0.35
-	var image_path := str(_piece.get("imagePath", ""))
-	if ResourceLoader.exists(image_path):
-		var texture := load(image_path) as Texture2D
-		_showcase_texture_material.albedo_texture = texture
-		_showcase_texture_material.emission_texture = texture
-	var image := MeshInstance3D.new()
-	var image_mesh := QuadMesh.new()
-	image_mesh.size = Vector2(2.04, 2.66)
-	image.mesh = image_mesh
-	image.position = Vector3(0.0, 0.0, 0.075)
-	image.material_override = _showcase_texture_material
-	_showcase_root.add_child(image)
+	# Stage spotlights illuminating the rotating 3D guitar.
+	var key_spot := SpotLight3D.new()
+	key_spot.position = Vector3(2.2, 3.0, 3.8)
+	key_spot.look_at_from_position(key_spot.position, Vector3.ZERO, Vector3.UP)
+	key_spot.light_color = Color("#FFFFFF")
+	key_spot.light_energy = 5.5
+	key_spot.spot_range = 12.0
+	key_spot.spot_angle = 48.0
+	_showcase_root.add_child(key_spot)
+
+	var fill_spot := OmniLight3D.new()
+	fill_spot.position = Vector3(1.6, 0.4, 2.8)
+	fill_spot.light_color = ThemeFactoryScript.GOLD
+	fill_spot.light_energy = 2.8
+	fill_spot.omni_range = 8.0
+	_showcase_root.add_child(fill_spot)
+
+	var rim_spot := OmniLight3D.new()
+	rim_spot.position = Vector3(-2.2, 1.4, -2.0)
+	rim_spot.light_color = ThemeFactoryScript.NEON_CYAN
+	rim_spot.light_energy = 3.8
+	rim_spot.omni_range = 9.0
+	_showcase_root.add_child(rim_spot)
 
 	# Rotating aura ring.
 	_showcase_aura = MeshInstance3D.new()
@@ -1032,26 +1197,24 @@ func _build_showcase() -> void:
 	aura_mesh.rings = 36
 	aura_mesh.ring_segments = 8
 	_showcase_aura.mesh = aura_mesh
-	_showcase_aura.position = Vector3(0.0, 0.0, 0.12)
-	_showcase_aura_material = _make_additive(Color(rarity_color, 0.28))
+	_showcase_aura.position = Vector3(0.0, 0.0, 0.0)
+	_showcase_aura_material = _make_additive(Color(rarity_color, 0.30))
 	_showcase_aura.material_override = _showcase_aura_material
 	_showcase_root.add_child(_showcase_aura)
 
-	# Podium glow beneath the medallion.
+	# Podium glow beneath the 3D guitar.
 	var podium := MeshInstance3D.new()
 	var podium_mesh := CylinderMesh.new()
-	podium_mesh.top_radius = 1.15
-	podium_mesh.bottom_radius = 1.35
-	podium_mesh.height = 0.04
+	podium_mesh.top_radius = 1.25
+	podium_mesh.bottom_radius = 1.48
+	podium_mesh.height = 0.08
 	podium_mesh.radial_segments = 28
 	podium.mesh = podium_mesh
-	podium.position = Vector3(0.0, -1.72, 0.15)
-	var podium_material := _make_additive(Color(rarity_color, 0.22))
-	podium.material_override = podium_material
+	podium.position = Vector3(0.0, -1.72, 0.0)
+	podium.material_override = _showcase_frame_material
 	_showcase_root.add_child(podium)
 
-	# Holographic pedestal: four vertical light rays and two rotating rings
-	# that make the equipped guitar read as a projected concert trophy.
+	# Holographic pedestal: four vertical light rays and two rotating rings.
 	_showcase_rays.clear()
 	for index in range(4):
 		var angle := TAU * float(index) / 4.0
@@ -1063,7 +1226,7 @@ func _build_showcase() -> void:
 		ray_mesh.radial_segments = 10
 		ray.mesh = ray_mesh
 		ray.position = Vector3(
-			cos(angle) * 1.05, -0.05, sin(angle) * 1.05 + 0.15
+			cos(angle) * 1.15, -0.05, sin(angle) * 1.15
 		)
 		var ray_material := _make_additive(Color(rarity_color, 0.24))
 		ray.material_override = ray_material
@@ -1075,15 +1238,139 @@ func _build_showcase() -> void:
 	for index in range(2):
 		var ring := MeshInstance3D.new()
 		var ring_mesh := TorusMesh.new()
-		ring_mesh.inner_radius = 1.24 + float(index) * 0.22
-		ring_mesh.outer_radius = 1.32 + float(index) * 0.22
+		ring_mesh.inner_radius = 1.26 + float(index) * 0.22
+		ring_mesh.outer_radius = 1.34 + float(index) * 0.22
 		ring_mesh.rings = 32
 		ring_mesh.ring_segments = 8
 		ring.mesh = ring_mesh
-		ring.position = Vector3(0.0, -1.55 + float(index) * 0.08, 0.15)
+		ring.position = Vector3(0.0, -1.55 + float(index) * 0.08, 0.0)
 		ring.material_override = _make_additive(Color(rarity_color, 0.35))
 		_showcase_root.add_child(ring)
 		_holo_rings.append(ring)
+
+	_mount_showcase_glb(_piece)
+
+
+func _mount_showcase_glb(piece: Dictionary) -> void:
+	if _showcase_model_pivot == null:
+		return
+	var model_path := str(piece.get("modelPath", "res://assets/models/guitars/stratocaster.glb"))
+	if model_path.is_empty() or not ResourceLoader.exists(model_path):
+		model_path = "res://assets/models/guitars/stratocaster.glb"
+
+	if _showcase_model_node == null or _showcase_loaded_path != model_path:
+		if _showcase_model_node != null:
+			_showcase_model_node.queue_free()
+			_showcase_model_node = null
+		_showcase_loaded_path = model_path
+		if ResourceLoader.exists(model_path):
+			var packed := load(model_path) as PackedScene
+			if packed != null:
+				_showcase_model_node = packed.instantiate() as Node3D
+		if _showcase_model_node == null:
+			return
+		_showcase_model_pivot.add_child(_showcase_model_node)
+		_normalize_glb_transform(_showcase_model_node, 3.15)
+
+	_apply_guitar_pbr_variant(_showcase_model_node, piece)
+
+
+func _normalize_glb_transform(root: Node3D, target_extent: float) -> void:
+	var aabb := AABB()
+	var first := true
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		if node is MeshInstance3D:
+			var mi := node as MeshInstance3D
+			if mi.mesh != null:
+				var xform := _relative_transform(root, mi)
+				var ma := xform * mi.mesh.get_aabb()
+				if first:
+					aabb = ma
+					first = false
+				else:
+					aabb = aabb.merge(ma)
+		for child: Node in node.get_children():
+			stack.append(child)
+	if first:
+		return
+	var max_dim := maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z))
+	if max_dim <= 0.0001:
+		return
+	var s := target_extent / max_dim
+	root.scale = Vector3.ONE * s
+	var center := aabb.get_center()
+	root.position = -center * s
+	# Ensure acoustic/horizontal models stand upright like electric guitars.
+	if aabb.size.z > aabb.size.y * 2.0:
+		root.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+		root.position = Vector3(-center.x * s, -center.z * s, center.y * s)
+
+
+func _relative_transform(ancestor: Node3D, descendant: Node3D) -> Transform3D:
+	var xform := Transform3D.IDENTITY
+	var cur: Node = descendant
+	while cur != null and cur != ancestor:
+		if cur is Node3D:
+			xform = (cur as Node3D).transform * xform
+		cur = cur.get_parent()
+	return xform
+
+
+func _apply_guitar_pbr_variant(root: Node3D, piece: Dictionary) -> void:
+	if root == null:
+		return
+	var pbr: Dictionary = piece.get("pbr", {}) if piece.get("pbr") is Dictionary else {}
+	var metallic := float(pbr.get("metallic", 0.85))
+	var roughness := float(pbr.get("roughness", 0.22))
+	var rim := bool(pbr.get("rim", true))
+	var emission_energy := float(pbr.get("emissionEnergy", 0.45))
+	var preserve_tex := bool(pbr.get("preserveTextures", false))
+	var base_color := Color(str(piece.get("color", "#00E5FF")))
+	var accent_color := Color(str(piece.get("accentColor", "#FFD600")))
+
+	var body_mat := StandardMaterial3D.new()
+	body_mat.albedo_color = base_color
+	body_mat.metallic = metallic
+	body_mat.roughness = roughness
+	body_mat.rim_enabled = rim
+	body_mat.rim = 0.85
+	body_mat.rim_tint = 0.45
+	body_mat.emission_enabled = true
+	body_mat.emission = base_color
+	body_mat.emission_energy_multiplier = emission_energy
+
+	var stack: Array[Node] = [root]
+	var mesh_idx := 0
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		if node is MeshInstance3D:
+			var mi := node as MeshInstance3D
+			if preserve_tex:
+				mi.material_override = null
+				if mi.mesh != null and DisplayServer.get_name() != "headless":
+					for surf in range(mi.mesh.get_surface_count()):
+						var mat := mi.get_active_material(surf)
+						if mat is StandardMaterial3D:
+							var copy := mat.duplicate() as StandardMaterial3D
+							copy.metallic = maxf(copy.metallic, metallic * 0.65)
+							copy.roughness = minf(copy.roughness, roughness + 0.12)
+							copy.rim_enabled = rim
+							copy.rim = 0.75
+							mi.set_surface_override_material(surf, copy)
+			else:
+				if mesh_idx % 5 == 1:
+					var accent_mat := body_mat.duplicate() as StandardMaterial3D
+					accent_mat.albedo_color = accent_color
+					accent_mat.emission = accent_color
+					accent_mat.emission_energy_multiplier = emission_energy * 0.8
+					mi.material_override = accent_mat
+				else:
+					mi.material_override = body_mat
+			mesh_idx += 1
+		for child: Node in node.get_children():
+			stack.append(child)
 
 
 ## GPU embers for the surreal arena. One shared emitter keeps the Web export
@@ -1109,10 +1396,13 @@ func _build_gpu_embers() -> void:
 	ember_process.scale_max = 1.5
 	ember_process.color = Color(0.55, 0.9, 1.0, 0.55)
 	_gpu_ember.process_material = ember_process
-	var ember_mesh := QuadMesh.new()
-	ember_mesh.size = Vector2(0.08, 0.08)
+	var ember_mesh := SphereMesh.new()
+	ember_mesh.radius = 0.032
+	ember_mesh.height = 0.064
+	ember_mesh.radial_segments = 8
+	ember_mesh.rings = 4
 	_gpu_ember.draw_pass_1 = ember_mesh
-	_gpu_ember.material_override = _make_additive(Color(0.55, 0.9, 1.0, 0.55))
+	_gpu_ember.material_override = _make_additive(Color(0.55, 0.9, 1.0, 0.35))
 	add_child(_gpu_ember)
 	_gpu_ember.emitting = true
 
@@ -1149,6 +1439,86 @@ func _build_celebration_fx() -> void:
 		add_child(emitter)
 		_celebration_emitters.append(emitter)
 
+	# Overdrive golden coin/particle rain over the fretboard.
+	_overdrive_rain = CPUParticles3D.new()
+	_overdrive_rain.name = "OverdriveGoldenRain"
+	_overdrive_rain.emitting = false
+	_overdrive_rain.one_shot = false
+	_overdrive_rain.amount = _particle_amount(54)
+	_overdrive_rain.lifetime = 1.6
+	_overdrive_rain.position = Vector3(0.0, 7.5, -5.0)
+	_overdrive_rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_overdrive_rain.emission_box_extents = Vector3(2.8, 0.2, 8.5)
+	_overdrive_rain.direction = Vector3(0.0, -1.0, 0.15)
+	_overdrive_rain.spread = 16.0
+	_overdrive_rain.initial_velocity_min = 4.5
+	_overdrive_rain.initial_velocity_max = 8.0
+	_overdrive_rain.gravity = Vector3(0.0, -3.5, 0.0)
+	_overdrive_rain.scale_amount_min = 0.8
+	_overdrive_rain.scale_amount_max = 1.5
+	_overdrive_rain.color = ThemeFactoryScript.OVERDRIVE_GOLD
+	var coin_mesh := CylinderMesh.new()
+	coin_mesh.top_radius = 0.09
+	coin_mesh.bottom_radius = 0.09
+	coin_mesh.height = 0.025
+	coin_mesh.radial_segments = 10
+	_overdrive_rain.mesh = coin_mesh
+	_overdrive_rain.material_override = _make_additive(Color(ThemeFactoryScript.OVERDRIVE_GOLD, 0.95))
+	add_child(_overdrive_rain)
+
+	# Overdrive background sky lightning bolts (far behind the stage so the fretboard stays 100% clear!).
+	_overdrive_beams.clear()
+	_overdrive_lightning.clear()
+	var bolt_positions := [
+		Vector3(-11.5, 11.5, -24.0),
+		Vector3(-6.8, 12.2, -26.0),
+		Vector3(-2.4, 12.8, -27.5),
+		Vector3(2.4, 12.8, -27.5),
+		Vector3(6.8, 12.2, -26.0),
+		Vector3(11.5, 11.5, -24.0),
+	]
+	for b_idx in range(bolt_positions.size()):
+		var bolt_root := Node3D.new()
+		bolt_root.name = "OverdriveSkyLightning%d" % b_idx
+		bolt_root.position = bolt_positions[b_idx]
+		bolt_root.visible = false
+		add_child(bolt_root)
+
+		var bolt_color := (
+			Color("#E6FFFF") if b_idx % 3 == 0
+			else (ThemeFactoryScript.OVERDRIVE_GOLD if b_idx % 3 == 1 else ThemeFactoryScript.NEON_CYAN)
+		)
+		var bolt_mat := _make_additive(Color(bolt_color.r * 1.6, bolt_color.g * 1.6, bolt_color.b * 1.6, 0.95))
+
+		# Build a 6-segment jagged lightning bolt reaching down across the sky.
+		var cur_x := 0.0
+		var cur_y := 0.0
+		for seg_i in range(6):
+			var dx := (1.1 if (seg_i + b_idx) % 2 == 0 else -1.1) * (0.7 + 0.3 * float(seg_i % 3))
+			var dy := -1.85
+			var seg_len := sqrt(dx * dx + dy * dy)
+			var seg := MeshInstance3D.new()
+			var seg_mesh := CylinderMesh.new()
+			seg_mesh.top_radius = 0.08 - float(seg_i) * 0.008
+			seg_mesh.bottom_radius = 0.06 - float(seg_i) * 0.007
+			seg_mesh.height = seg_len
+			seg_mesh.radial_segments = 6
+			seg.mesh = seg_mesh
+			seg.position = Vector3(cur_x + dx * 0.5, cur_y + dy * 0.5, 0.0)
+			seg.rotation_degrees = Vector3(0.0, 0.0, rad_to_deg(atan2(dx, -dy)))
+			seg.material_override = bolt_mat
+			seg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			bolt_root.add_child(seg)
+			cur_x += dx
+			cur_y += dy
+
+		_overdrive_lightning.append({
+			"root": bolt_root,
+			"material": bolt_mat,
+			"color": bolt_color,
+			"phase": float(b_idx) * 1.37,
+		})
+
 
 func _build_dust() -> void:
 	_dust = CPUParticles3D.new()
@@ -1167,15 +1537,57 @@ func _build_dust() -> void:
 	_dust.scale_amount_min = 0.5
 	_dust.scale_amount_max = 1.4
 	_dust.color = Color(0.55, 0.85, 1.0, 0.50)
-	var quad := QuadMesh.new()
-	quad.size = Vector2(0.075, 0.075)
-	_dust.mesh = quad
-	_dust.material_override = _make_additive(Color(1.0, 1.0, 1.0, 0.55))
+	var orb := SphereMesh.new()
+	orb.radius = 0.030
+	orb.height = 0.060
+	orb.radial_segments = 8
+	orb.rings = 4
+	_dust.mesh = orb
+	_dust.material_override = _make_additive(Color(0.65, 0.9, 1.0, 0.28))
 	add_child(_dust)
 	_dust.emitting = DisplayServer.get_name() != "headless"
 
 
 func _build_receptors() -> void:
+	# Robust 3D metallic console/bridge crossing the bottom of the fretboard.
+	_receptor_console = Node3D.new()
+	_receptor_console.name = "ReceptorConsoleBridge3D"
+	_receptor_console.position = Vector3(0.0, 0.14, RECEPTOR_Z)
+	add_child(_receptor_console)
+
+	var bridge_body := MeshInstance3D.new()
+	var bridge_mesh := BoxMesh.new()
+	bridge_mesh.size = Vector3(6.35, 0.24, 1.38)
+	bridge_body.mesh = bridge_mesh
+	bridge_body.material_override = _make_metal(Color("#121726"), 0.88, 0.24)
+	_receptor_console.add_child(bridge_body)
+
+	var bridge_front_lip := MeshInstance3D.new()
+	var lip_mesh := BoxMesh.new()
+	lip_mesh.size = Vector3(6.48, 0.08, 0.14)
+	bridge_front_lip.mesh = lip_mesh
+	bridge_front_lip.position = Vector3(0.0, 0.10, 0.66)
+	bridge_front_lip.material_override = _make_metal(Color("#D9E4FF"), 1.0, 0.10)
+	_receptor_console.add_child(bridge_front_lip)
+
+	var bridge_neon := MeshInstance3D.new()
+	var neon_mesh := BoxMesh.new()
+	neon_mesh.size = Vector3(6.10, 0.04, 0.04)
+	bridge_neon.mesh = neon_mesh
+	neon_mesh.size = Vector3(6.10, 0.045, 0.045)
+	bridge_neon.position = Vector3(0.0, 0.14, 0.68)
+	bridge_neon.material_override = _plasma_material
+	_receptor_console.add_child(bridge_neon)
+
+	for side in [-1.0, 1.0]:
+		var cap := MeshInstance3D.new()
+		var cap_mesh := BoxMesh.new()
+		cap_mesh.size = Vector3(0.32, 0.34, 1.56)
+		cap.mesh = cap_mesh
+		cap.position = Vector3(side * 3.14, 0.06, 0.0)
+		cap.material_override = _make_metal(Color("#B8CCF0"), 0.95, 0.14)
+		_receptor_console.add_child(cap)
+
 	for lane in range(LANE_COUNT):
 		var color: Color = ThemeFactoryScript.LANE_COLORS[lane]
 		var root := Node3D.new()
@@ -1196,60 +1608,60 @@ func _build_receptors() -> void:
 
 		var base := MeshInstance3D.new()
 		var base_mesh := CylinderMesh.new()
-		base_mesh.top_radius = 0.40
-		base_mesh.bottom_radius = 0.40
-		base_mesh.height = 0.10
-		base_mesh.radial_segments = 24
+		base_mesh.top_radius = 0.44
+		base_mesh.bottom_radius = 0.48
+		base_mesh.height = 0.12
+		base_mesh.radial_segments = 6
 		base.mesh = base_mesh
-		base.position = Vector3(0.0, -0.20, 0.0)
-		base.material_override = _make_metal(Color("#0A0E18"), 0.8, 0.30)
+		base.position = Vector3(0.0, -0.19, 0.0)
+		base.material_override = _make_metal(Color("#0D121F"), 0.88, 0.25)
 		root.add_child(base)
 
 		var ring := MeshInstance3D.new()
 		var ring_mesh := TorusMesh.new()
 		ring_mesh.inner_radius = 0.34
 		ring_mesh.outer_radius = 0.46
-		ring_mesh.rings = 24
+		ring_mesh.rings = 6
 		ring_mesh.ring_segments = 8
 		ring.mesh = ring_mesh
-		ring.position = Vector3(0.0, -0.14, 0.0)
+		ring.position = Vector3(0.0, -0.13, 0.0)
 		ring.material_override = _lane_materials[lane]
 		root.add_child(ring)
 
-		# Chrome bevel + polished rim (mechanical receptor housing).
+		# Hexagonal chrome bevel + polished rim (Guitar Band style receptor).
 		var bevel := MeshInstance3D.new()
 		var bevel_mesh := CylinderMesh.new()
-		bevel_mesh.top_radius = 0.34
-		bevel_mesh.bottom_radius = 0.50
-		bevel_mesh.height = 0.09
-		bevel_mesh.radial_segments = 28
+		bevel_mesh.top_radius = 0.36
+		bevel_mesh.bottom_radius = 0.52
+		bevel_mesh.height = 0.11
+		bevel_mesh.radial_segments = 6
 		bevel.mesh = bevel_mesh
-		bevel.position = Vector3(0.0, -0.18, 0.0)
-		var bevel_material := _make_metal(Color("#D9E4FF"), 1.0, 0.10)
+		bevel.position = Vector3(0.0, -0.17, 0.0)
+		var bevel_material := _make_metal(Color("#E2ECFF"), 1.0, 0.09)
 		bevel_material.emission_enabled = true
 		bevel_material.emission = color
-		bevel_material.emission_energy_multiplier = 0.32
+		bevel_material.emission_energy_multiplier = 0.35
 		bevel.material_override = bevel_material
 		root.add_child(bevel)
 
 		var chrome_ring := MeshInstance3D.new()
 		var chrome_mesh := TorusMesh.new()
 		chrome_mesh.inner_radius = 0.42
-		chrome_mesh.outer_radius = 0.52
-		chrome_mesh.rings = 28
+		chrome_mesh.outer_radius = 0.54
+		chrome_mesh.rings = 6
 		chrome_mesh.ring_segments = 10
 		chrome_ring.mesh = chrome_mesh
-		chrome_ring.position = Vector3(0.0, -0.12, 0.0)
-		chrome_ring.material_override = _make_metal(Color("#EAF1FF"), 1.0, 0.08)
+		chrome_ring.position = Vector3(0.0, -0.11, 0.0)
+		chrome_ring.material_override = _make_metal(Color("#F2F6FF"), 1.0, 0.06)
 		root.add_child(chrome_ring)
 
-		# Pulsing neon core: the gem dies into this light when pressed.
+		# Pulsing hexagonal neon crystal core.
 		var core := MeshInstance3D.new()
 		var core_mesh := CylinderMesh.new()
-		core_mesh.top_radius = 0.22
-		core_mesh.bottom_radius = 0.18
-		core_mesh.height = 0.06
-		core_mesh.radial_segments = 24
+		core_mesh.top_radius = 0.24
+		core_mesh.bottom_radius = 0.20
+		core_mesh.height = 0.08
+		core_mesh.radial_segments = 6
 		core.mesh = core_mesh
 		core.position = Vector3(0.0, -0.04, 0.0)
 		core.material_override = _receptor_core_materials[lane]
@@ -1374,35 +1786,39 @@ func _build_receptors() -> void:
 		var flames := CPUParticles3D.new()
 		flames.one_shot = true
 		flames.emitting = false
-		flames.amount = _particle_amount(16)
+		flames.amount = _particle_amount(18)
 		flames.lifetime = 0.42
-		flames.explosiveness = 0.85
+		flames.explosiveness = 0.90
 		flames.direction = Vector3(0.0, 1.0, 0.0)
-		flames.spread = 14.0
-		flames.initial_velocity_min = 1.2
-		flames.initial_velocity_max = 1.9
-		flames.gravity = Vector3(0.0, 2.5, 0.0)
-		flames.color = ThemeFactoryScript.OVERDRIVE_FLAME
-		var flame_mesh := QuadMesh.new()
-		flame_mesh.size = Vector2(0.09, 0.16)
+		flames.spread = 24.0
+		flames.initial_velocity_min = 2.4
+		flames.initial_velocity_max = 5.2
+		flames.gravity = Vector3(0.0, -4.5, 0.0)
+		flames.color = color
+		var flame_mesh := SphereMesh.new()
+		flame_mesh.radius = 0.034
+		flame_mesh.height = 0.068
+		flame_mesh.radial_segments = 8
+		flame_mesh.rings = 4
 		flames.mesh = flame_mesh
-		flames.material_override = _make_additive(
-			Color(ThemeFactoryScript.OVERDRIVE_FLAME, 0.55)
-		)
-		flames.position = Vector3(0.0, 0.05, 0.0)
+		flames.material_override = _make_additive(Color(color, 0.90))
+		flames.position = Vector3(0.0, 0.08, 0.0)
 		root.add_child(flames)
 
-		# Vertical light pillar fired on every hit.
+		# Narrow, tall, vivid vertical neon light beam strictly on this lane (Guitar Flash / Hero style).
 		var pillar := MeshInstance3D.new()
 		var pillar_mesh := CylinderMesh.new()
-		pillar_mesh.top_radius = 0.04
-		pillar_mesh.bottom_radius = 0.19
-		pillar_mesh.height = 8.0
-		pillar_mesh.radial_segments = 12
+		pillar_mesh.top_radius = 0.13
+		pillar_mesh.bottom_radius = 0.18
+		pillar_mesh.height = 7.5
+		pillar_mesh.radial_segments = 20
+		pillar_mesh.cap_top = false
+		pillar_mesh.cap_bottom = false
 		pillar.mesh = pillar_mesh
-		pillar.position = Vector3(0.0, 3.9, -0.05)
-		var pillar_material := _make_additive(Color(color, 0.0))
+		pillar.position = Vector3(0.0, 3.70, 0.0)
+		var pillar_material := _make_light_beam_material(color)
 		pillar.material_override = pillar_material
+		pillar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		pillar.visible = false
 		root.add_child(pillar)
 
@@ -1480,44 +1896,71 @@ func _build_note_pool() -> void:
 
 		var ring := MeshInstance3D.new()
 		var ring_mesh := TorusMesh.new()
-		ring_mesh.inner_radius = 0.235
-		ring_mesh.outer_radius = 0.305
+		ring_mesh.inner_radius = 0.25
+		ring_mesh.outer_radius = 0.34
 		ring_mesh.rings = 18
-		ring_mesh.ring_segments = 7
+		ring_mesh.ring_segments = 8
 		ring.mesh = ring_mesh
-		ring.position = Vector3(0.0, 0.0, 0.0)
+		ring.position = Vector3(0.0, 0.04, 0.0)
 		ring.material_override = _metal_ring_material
 		root.add_child(ring)
 
+		# Volumetric 3D faceted gem / pick with beveled height.
 		var disc := MeshInstance3D.new()
 		var disc_mesh := CylinderMesh.new()
-		disc_mesh.top_radius = 0.235
-		disc_mesh.bottom_radius = 0.215
-		disc_mesh.height = 0.10
-		disc_mesh.radial_segments = 20
+		disc_mesh.top_radius = 0.18
+		disc_mesh.bottom_radius = 0.27
+		disc_mesh.height = 0.20
+		disc_mesh.radial_segments = 6
 		disc.mesh = disc_mesh
-		disc.position = Vector3(0.0, 0.0, 0.0)
+		disc.position = Vector3(0.0, 0.07, 0.0)
 		disc.material_override = _lane_materials[0]
 		root.add_child(disc)
 
 		var core := MeshInstance3D.new()
-		var core_mesh := CylinderMesh.new()
-		core_mesh.top_radius = 0.095
-		core_mesh.bottom_radius = 0.085
-		core_mesh.height = 0.12
-		core_mesh.radial_segments = 14
+		var core_mesh := SphereMesh.new()
+		core_mesh.radius = 0.12
+		core_mesh.height = 0.22
+		core_mesh.radial_segments = 10
+		core_mesh.rings = 6
 		core.mesh = core_mesh
-		core.position = Vector3(0.0, 0.03, 0.0)
+		core.position = Vector3(0.0, 0.14, 0.0)
 		core.material_override = _core_material
 		root.add_child(core)
 
 		var beam := MeshInstance3D.new()
 		var beam_mesh := BoxMesh.new()
-		beam_mesh.size = Vector3(0.14, 0.055, 1.0)
+		# Thick volumetric ribbon (~44% of 1.10 lane spacing)
+		beam_mesh.size = Vector3(0.48, 0.055, 1.0)
 		beam.mesh = beam_mesh
 		beam.visible = false
 		beam.material_override = _lane_beam_materials[0]
 		root.add_child(beam)
+
+		var border_l := MeshInstance3D.new()
+		var border_mesh := BoxMesh.new()
+		border_mesh.size = Vector3(0.06, 0.08, 1.0)
+		border_l.mesh = border_mesh
+		border_l.visible = false
+		border_l.material_override = _lane_materials[0]
+		root.add_child(border_l)
+
+		var border_r := MeshInstance3D.new()
+		border_r.mesh = border_mesh
+		border_r.visible = false
+		border_r.material_override = _lane_materials[0]
+		root.add_child(border_r)
+
+		var tail_orb := MeshInstance3D.new()
+		var orb_mesh := SphereMesh.new()
+		orb_mesh.radius = 0.22
+		orb_mesh.height = 0.44
+		orb_mesh.radial_segments = 12
+		orb_mesh.rings = 6
+		tail_orb.mesh = orb_mesh
+		tail_orb.visible = false
+		tail_orb.material_override = _lane_materials[0]
+		root.add_child(tail_orb)
 
 		_note_pool.append({
 			"root": root,
@@ -1526,6 +1969,9 @@ func _build_note_pool() -> void:
 			"disc": disc,
 			"core": core,
 			"beam": beam,
+			"border_l": border_l,
+			"border_r": border_r,
+			"tail_orb": tail_orb,
 			"note": null,
 		})
 
@@ -1561,8 +2007,10 @@ func _update_notes(now_time: float, active_sustains: Variant) -> void:
 	for note: Variant in _notes:
 		if not note is Dictionary:
 			continue
-		var delta := float((note as Dictionary).get("time", 0.0)) - now_time
-		if delta > TRAVEL_SECONDS + 0.15 or delta < -0.55:
+		var nd: Dictionary = note
+		var delta := float(nd.get("time", 0.0)) - now_time
+		var dur := float(nd.get("duration", 0.0))
+		if delta > TRAVEL_SECONDS + 0.15 or (delta + dur) < -0.55:
 			continue
 		candidates.append(note)
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -1609,10 +2057,13 @@ func _update_notes(now_time: float, active_sustains: Variant) -> void:
 			scale *= maxf(0.35, 1.0 + delta * 0.9)
 		root.scale = Vector3(scale, scale, scale)
 
-		# Sustain beam runs from the head to the tail along -Z.
+		# Thick volumetric sustain ribbon (~45% lane width) + neon borders + end orb.
 		var beam := entry["beam"] as MeshInstance3D
+		var border_l := entry["border_l"] as MeshInstance3D
+		var border_r := entry["border_r"] as MeshInstance3D
+		var tail_orb := entry["tail_orb"] as MeshInstance3D
 		var duration := float(note.get("duration", 0.0))
-		if duration >= 0.45 and not is_hit:
+		if duration > SUSTAIN_MIN_SECONDS and not is_hit:
 			var tail_delta := delta + duration
 			var tail_z := lerpf(SPAWN_Z, RECEPTOR_Z,
 				pow(1.0 - clampf(tail_delta / TRAVEL_SECONDS, 0.0, 1.0), 1.0))
@@ -1622,28 +2073,55 @@ func _update_notes(now_time: float, active_sustains: Variant) -> void:
 			beam.material_override = _lane_beam_materials[lane]
 			beam.position = Vector3(0.0, -0.04, -length * 0.5)
 			beam.scale = Vector3(1.0, 1.0, length)
+			border_l.visible = true
+			border_l.material_override = _lane_materials[lane]
+			border_l.position = Vector3(-0.24, -0.03, -length * 0.5)
+			border_l.scale = Vector3(1.0, 1.0, length)
+			border_r.visible = true
+			border_r.material_override = _lane_materials[lane]
+			border_r.position = Vector3(0.24, -0.03, -length * 0.5)
+			border_r.scale = Vector3(1.0, 1.0, length)
+			tail_orb.visible = true
+			tail_orb.material_override = _lane_materials[lane]
+			tail_orb.position = Vector3(0.0, -0.02, -length)
+			tail_orb.scale = Vector3.ONE * (0.95 + 0.15 * _beat_pulse)
 		else:
 			beam.visible = false
+			border_l.visible = false
+			border_r.visible = false
+			tail_orb.visible = false
 
-		# Held sustain keeps glowing at the receptor. While the key is held the
-		# tail burns red-hot (wider additive beam) and the receptor fires its
-		# continuous spark jet + electric arc.
+		# Held sustain keeps glowing at the receptor and shrinks smoothly until the thick bar finishes.
 		if active_sustains is Array:
 			for held: Variant in active_sustains:
 				if is_same(held, note):
 					root.position = Vector3(x, LANE_Y + 0.02, RECEPTOR_Z)
-					beam.visible = true
 					var burning := bool(_sustain_lanes[lane])
+					var remaining := maxf(0.0, (note_time + duration) - now_time)
+					var tail_p := 1.0 - clampf(remaining / TRAVEL_SECONDS, 0.0, 1.0)
+					var tail_z_held := lerpf(SPAWN_Z, RECEPTOR_Z, tail_p)
+					var hold_length := maxf(0.12, RECEPTOR_Z - tail_z_held)
+					var pulse_w := (1.28 + 0.22 * absf(sin(_stage_time * 18.0))) if burning else 1.0
+					beam.visible = remaining > 0.02
 					beam.material_override = (
-						_sustain_material if burning else _lane_beam_materials[lane]
+						_lane_beam_materials[lane] if not burning else _lane_materials[lane]
 					)
-					var hold_length := maxf(0.3, duration * (1.0 - clampf(delta, 0.0, duration) / duration))
 					beam.position = Vector3(0.0, -0.04, -hold_length * 0.5)
-					beam.scale = Vector3(
-						1.9 if burning else 1.0, 1.0, hold_length
-					)
+					beam.scale = Vector3(pulse_w, 1.15, hold_length)
+					border_l.visible = remaining > 0.02
+					border_l.material_override = _sustain_material if burning else _lane_materials[lane]
+					border_l.position = Vector3(-0.24 * pulse_w, -0.03, -hold_length * 0.5)
+					border_l.scale = Vector3(1.0, 1.0, hold_length)
+					border_r.visible = remaining > 0.02
+					border_r.material_override = _sustain_material if burning else _lane_materials[lane]
+					border_r.position = Vector3(0.24 * pulse_w, -0.03, -hold_length * 0.5)
+					border_r.scale = Vector3(1.0, 1.0, hold_length)
+					tail_orb.visible = remaining > 0.02
+					tail_orb.material_override = _lane_materials[lane]
+					tail_orb.position = Vector3(0.0, -0.02, -hold_length)
+					tail_orb.scale = Vector3.ONE * (1.35 if burning else 1.0)
 					ring.material_override = (
-						_sustain_material if burning else _metal_ring_material
+						_lane_materials[lane] if burning else _metal_ring_material
 					)
 					break
 
@@ -1665,6 +2143,18 @@ func _update_receptors(state: Dictionary, delta: float) -> void:
 		if held_lanes is Array and lane < (held_lanes as Array).size():
 			is_held = bool((held_lanes as Array)[lane])
 		var sustaining := bool(_sustain_lanes[lane])
+
+		var miss_val := maxf(0.0, float(_miss_flash[lane]) - delta * 5.5)
+		_miss_flash[lane] = miss_val
+		if lane < _strings.size():
+			var str_mesh := _strings[lane]
+			if miss_val > 0.02:
+				str_mesh.position.x = float(LANE_X[lane]) + sin(_stage_time * 85.0) * 0.055 * miss_val
+				str_mesh.material_override = _miss_material
+			else:
+				str_mesh.position.x = float(LANE_X[lane])
+				str_mesh.material_override = _lane_materials[lane] if (is_held or sustaining) else _metal_ring_material
+
 		var target_y := float(receptor["base_y"]) - (0.13 if (is_held or sustaining) else 0.0)
 		root.position.y = lerpf(root.position.y, target_y, 0.42)
 
@@ -1676,7 +2166,9 @@ func _update_receptors(state: Dictionary, delta: float) -> void:
 		if sustaining:
 			scale += 0.12
 		ring.scale = Vector3(scale, 1.0, scale)
-		if sustaining:
+		if miss_val > 0.05:
+			ring.material_override = _miss_material
+		elif sustaining:
 			ring.material_override = _sustain_material
 		elif _overdrive:
 			ring.material_override = _lane_materials[lane] if lane % 2 == 0 else _lane_materials[3]
@@ -1749,21 +2241,20 @@ func _update_receptors(state: Dictionary, delta: float) -> void:
 			receptor["flames"].emitting = true
 
 		var pillar := receptor.get("pillar") as MeshInstance3D
-		var pillar_material := receptor.get("pillar_material") as StandardMaterial3D
+		var pillar_material := receptor.get("pillar_material") as ShaderMaterial
 		if pillar != null and pillar_material != null:
-			var pillar_boost := maxf(flash, 1.0 if sustaining else 0.0)
+			# Narrow tall vivid neon beam ONLY on a correct hit or active held sustain (never on empty press or miss).
+			var sustain_pulse := (1.30 + 0.18 * sin(_stage_time * 22.0)) if sustaining else 0.0
+			var pillar_boost := maxf(flash * 1.15, sustain_pulse)
 			pillar.visible = pillar_boost > 0.02
-			pillar.scale = Vector3(
-				0.65 + 0.55 * pillar_boost, 0.6 + 0.8 * pillar_boost,
-				0.65 + 0.55 * pillar_boost
-			)
+			var width_scale := clampf(0.85 + 0.18 * pillar_boost, 0.85, 1.08)
+			var height_scale := 1.05 if sustaining else (0.55 + 0.50 * pillar_boost)
+			pillar.scale = Vector3(width_scale, height_scale, width_scale)
 			var pillar_color := (
-				ThemeFactoryScript.OVERDRIVE_FLAME if sustaining
-				else (ThemeFactoryScript.OVERDRIVE_GOLD if _overdrive else lane_color)
+				ThemeFactoryScript.OVERDRIVE_GOLD if _overdrive else lane_color
 			)
-			pillar_material.albedo_color = Color(
-				pillar_color, 0.10 + 0.68 * pillar_boost
-			)
+			pillar_material.set_shader_parameter("beam_color", pillar_color)
+			pillar_material.set_shader_parameter("intensity", clampf(pillar_boost * 1.25, 0.0, 1.8))
 
 
 func _update_frets() -> void:
@@ -1875,19 +2366,54 @@ func _update_environment_pulse() -> void:
 
 	for lane in range(mini(_strings.size(), LANE_COUNT)):
 		var string := _strings[lane]
-		var vibrate := 0.0
-		if lane < _receptors.size():
-			vibrate = float((_receptors[lane] as Dictionary).get("flash", 0.0))
-		string.position.x = float(LANE_X[lane]) + sin(_stage_time * 84.0 + float(lane)) * 0.035 * vibrate
+		var miss_v := float(_miss_flash[lane]) if lane < _miss_flash.size() else 0.0
+		if miss_v > 0.02:
+			string.position.x = float(LANE_X[lane]) + sin(_stage_time * 85.0) * 0.055 * miss_v
+		else:
+			var vibrate := 0.0
+			if lane < _receptors.size():
+				vibrate = float((_receptors[lane] as Dictionary).get("flash", 0.0))
+			string.position.x = float(LANE_X[lane]) + sin(_stage_time * 84.0 + float(lane)) * 0.035 * vibrate
 
-	# Guitar medallion: slow aura spin, audio breathing and chord kick.
+	# Overdrive sky lightning & thunder flashes in the distant background.
+	_thunder_flash = 0.0
+	for entry: Dictionary in _overdrive_lightning:
+		var bolt_root := entry["root"] as Node3D
+		var bolt_mat := entry["material"] as StandardMaterial3D
+		var base_col: Color = entry["color"]
+		var phase := float(entry["phase"])
+		if not _overdrive:
+			bolt_root.visible = false
+			continue
+		var strike := pow(maxf(0.0, sin(_stage_time * 9.5 + phase) * sin(_stage_time * 4.3 + phase * 1.7)), 3.0)
+		var is_striking := strike > 0.18
+		bolt_root.visible = is_striking
+		if is_striking:
+			_thunder_flash = maxf(_thunder_flash, strike)
+			var s_x := 0.85 + 0.65 * strike
+			bolt_root.scale = Vector3(s_x, 1.0 + 0.15 * strike, 1.0)
+			bolt_mat.albedo_color = Color(
+				base_col.r * (1.5 + strike),
+				base_col.g * (1.5 + strike),
+				base_col.b * (1.5 + strike),
+				clampf(strike * 1.4, 0.0, 1.0)
+			)
+
+	# Guitar 3D showcase: slow aura spin, audio breathing and chord kick.
 	if _showcase_root != null:
 		var breathing := sin(_stage_time * 1.4) * 0.045
-		_showcase_root.position = SHOWCASE_POSITION + Vector3(
+		var target_pos := ARMORY_SHOWCASE_POSITION if _armory_mode else SHOWCASE_POSITION
+		_showcase_root.position = target_pos + Vector3(
 			0.0, breathing + 0.16 * _showcase_kick, 0.0
 		)
-		if _menu_mode:
-			# Hangar / PostRun: the trophy guitar turns on its holographic
+		if _armory_mode:
+			_showcase_root.rotation_degrees = Vector3(
+				-4.0 + 3.0 * sin(_stage_time * 0.6),
+				_stage_time * 32.0,
+				3.0 * sin(_stage_time * 0.8)
+			)
+		elif _menu_mode:
+			# Setlist / PostRun: the trophy guitar turns on its holographic
 			# pedestal like a showroom turntable.
 			_showcase_root.rotation_degrees = Vector3(
 				-2.0 + 2.5 * sin(_stage_time * 0.5),
@@ -1900,7 +2426,8 @@ func _update_environment_pulse() -> void:
 				24.0 + 3.5 * sin(_stage_time * 0.9),
 				2.0 + 2.0 * _showcase_kick
 			)
-		var showcase_scale := 0.82 * (
+		var base_scale := 1.18 if _armory_mode else 0.85
+		var showcase_scale := base_scale * (
 			1.0 + 0.035 * _showcase_kick + 0.018 * bass
 		)
 		_showcase_root.scale = Vector3.ONE * showcase_scale
@@ -1953,22 +2480,23 @@ func _apply_environment_mood(pulse: float) -> void:
 			_environment.fog_density = 0.016
 		return
 	if _overdrive:
-		var hot := Color("#1A0F05").lerp(Color("#071B22"), 0.35 + 0.25 * sin(_stage_time * 2.0))
+		var hot := Color("#160A1E").lerp(Color("#071B2A"), 0.45 + 0.35 * sin(_stage_time * 2.5))
+		hot = hot.lerp(Color("#4A6A88"), _thunder_flash * 0.45)
 		_environment.background_color = hot
 		_environment.ambient_light_color = Color("#FFD36A").lerp(
-			ThemeFactoryScript.NEON_CYAN, 0.35
+			ThemeFactoryScript.NEON_CYAN, 0.45
 		)
-		_environment.ambient_light_energy = 1.15 + 0.25 * pulse
-		_environment.fog_light_color = Color("#2A1A05").lerp(
-			Color("#062A33"), 0.4
-		)
-		_environment.fog_density = 0.018
+		_environment.ambient_light_energy = 1.10 + 0.25 * pulse + 0.45 * _thunder_flash
+		_environment.fog_light_color = Color("#1A0D2E").lerp(
+			Color("#062A33"), 0.5
+		).lerp(Color("#88D8FF"), _thunder_flash * 0.35)
+		_environment.fog_density = 0.010
 	else:
-		_environment.background_color = Color("#060812")
-		_environment.ambient_light_color = Color("#32406B")
-		_environment.ambient_light_energy = 0.95 + 0.15 * pulse
-		_environment.fog_light_color = Color("#0B1030")
-		_environment.fog_density = 0.011 + 0.003 * pulse
+		_environment.background_color = Color("#03040A")
+		_environment.ambient_light_color = Color("#1A2344")
+		_environment.ambient_light_energy = 0.72 + 0.14 * pulse
+		_environment.fog_light_color = Color("#08041C")
+		_environment.fog_density = 0.006 + 0.001 * pulse
 
 
 func pulse_mix(a: float, b: float) -> float:
@@ -1977,6 +2505,13 @@ func pulse_mix(a: float, b: float) -> float:
 
 func _update_camera() -> void:
 	if _camera == null:
+		return
+	if _armory_mode:
+		# Clean AAA Armory showroom framing: giant rotating 3D guitar dead-center.
+		var cam_pos := Vector3(0.0, 2.45 + 0.10 * sin(_stage_time * 0.7), 5.85)
+		_camera.position = cam_pos
+		_camera.look_at(Vector3(0.0, 2.15, 1.35), Vector3.UP)
+		_camera.fov = lerpf(_camera.fov, 46.0, 0.08)
 		return
 	if _menu_mode:
 		# Slow cinematic dolly orbiting the concert set (Hangar + PostRun).
@@ -1993,7 +2528,7 @@ func _update_camera() -> void:
 		_camera.fov = lerpf(_camera.fov, 52.0, 0.06)
 		return
 	var offset := Vector3(
-		sin(_stage_time * 53.0) * _shake,
+		sin(_stage_time * 53.0) * _shake + sin(_stage_time * 95.0) * _miss_shake,
 		cos(_stage_time * 41.0) * _shake * 0.7,
 		0.0
 	)
@@ -2012,6 +2547,10 @@ func _apply_overdrive_colors() -> void:
 		_plasma_material.albedo_color = rail_color
 	for strip: MeshInstance3D in _plasma_strips:
 		strip.visible = true
+	if _overdrive_rain != null:
+		_overdrive_rain.emitting = _overdrive
+	for entry: Dictionary in _overdrive_lightning:
+		(entry["root"] as Node3D).visible = false
 	_apply_environment_mood(_beat_pulse)
 	# A full lighting cut for the 8-second Overdrive window.
 	if _environment != null and _world_environment != null:

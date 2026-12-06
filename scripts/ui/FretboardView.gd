@@ -106,6 +106,9 @@ var _crowd := 50.0
 var _overdrive_energy := 0.0
 var _overdrive_active := false
 var _overdrive_timer := 0.0
+var _overdrive_bonus_coins := 0
+var _overdrive_extra_coins := 0
+var _overdrive_extra_xp := 0
 
 var _current_section := "VERSO"
 var _max_section_rank := 0
@@ -450,8 +453,10 @@ func activate_overdrive() -> bool:
 	_overdrive_active = true
 	_overdrive_timer = OVERDRIVE_SECONDS
 	_overdrive_energy = OVERDRIVE_MAX
+	_overdrive_bonus_coins += 250
+	_crowd = clampf(_crowd + 15.0, 0.0, 100.0)
 	_trigger_shake(14.0)
-	_spawn_banner("OVERDRIVE x8!")
+	_spawn_banner("¡OVERDRIVE x8! +250 COINS")
 	if _stage != null and _stage.has_method("set_overdrive"):
 		_stage.set_overdrive(true)
 	if _audio != null and _audio.has_method("set_overdrive"):
@@ -778,7 +783,9 @@ func finish_run(reason: String = "finished") -> void:
 	var run_result: Dictionary = {}
 	if _game_state != null and _game_state.has_method("record_song_result"):
 		run_result = _game_state.record_song_result(
-			get_song_id(), _difficulty, _score, stars, _mode
+			get_song_id(), _difficulty, _score, stars, _mode,
+			_overdrive_bonus_coins + _overdrive_extra_coins,
+			_overdrive_extra_xp
 		)
 		stars = int(run_result.get("stars", stars))
 
@@ -806,6 +813,7 @@ func finish_run(reason: String = "finished") -> void:
 		"mode": _mode,
 		"xpGained": int(run_result.get("xpGained", 0)),
 		"coinsGained": int(run_result.get("coinsGained", 0)),
+		"overdriveBonusCoins": _overdrive_bonus_coins,
 		"level": int(run_result.get(
 			"level", _game_state.level if _game_state != null else 1
 		)),
@@ -874,6 +882,9 @@ func _reset_run_state() -> void:
 	_overdrive_energy = 0.0
 	_overdrive_active = false
 	_overdrive_timer = 0.0
+	_overdrive_bonus_coins = 0
+	_overdrive_extra_coins = 0
+	_overdrive_extra_xp = 0
 	_current_section = "VERSO"
 	_max_section_rank = 0
 	_held_lanes = [false, false, false, false]
@@ -941,6 +952,7 @@ func _apply_hit(index: int, judgment: String) -> Dictionary:
 	var lane := int(note.get("lane", 0))
 
 	var chord_partner := _count_judged_chord_partner(note)
+	var score_before := _score
 	if judgment == "PERFECT":
 		_perfect += 1
 		var perfect_bonus := 1.0
@@ -959,6 +971,11 @@ func _apply_hit(index: int, judgment: String) -> Dictionary:
 		_spawn_floating_text("CHORD x2!", lane, ThemeFactoryScript.OVERDRIVE_CYAN)
 		_trigger_shake(7.0)
 		_spawn_hit_effects(lane, "CHORD")
+
+	if _overdrive_active:
+		var hit_score := maxi(0, _score - score_before)
+		_overdrive_extra_coins += maxi(1, int(round(float(hit_score) / 300.0)))
+		_overdrive_extra_xp += maxi(1, int(round(float(hit_score) / 10.0)))
 
 	_combo += 1
 	_max_combo = maxi(_max_combo, _combo)
@@ -1021,6 +1038,8 @@ func _register_empty_press(lane: int) -> void:
 	_spawn_floating_text("MISS", lane, ThemeFactoryScript.DANGER)
 	if _stage != null and _stage.has_method("trigger_miss"):
 		_stage.trigger_miss(lane)
+	if _audio != null and _audio.has_method("play_miss_sfx"):
+		_audio.play_miss_sfx()
 	if _audio != null and _audio.has_method("set_instrument_active"):
 		_audio.set_instrument_active(false)
 	_update_hud()
@@ -1038,6 +1057,8 @@ func _register_miss(lane: int, text: String) -> void:
 	_spawn_floating_text(text, lane, ThemeFactoryScript.DANGER)
 	if _stage != null and _stage.has_method("trigger_miss"):
 		_stage.trigger_miss(lane)
+	if _audio != null and _audio.has_method("play_miss_sfx"):
+		_audio.play_miss_sfx()
 	if _audio != null and _audio.has_method("set_instrument_active"):
 		_audio.set_instrument_active(false)
 	_update_hud()
@@ -1054,6 +1075,8 @@ func _register_tail_miss(lane: int) -> void:
 	_spawn_floating_text("MISS", lane, ThemeFactoryScript.DANGER)
 	if _stage != null and _stage.has_method("trigger_miss"):
 		_stage.trigger_miss(lane)
+	if _audio != null and _audio.has_method("play_miss_sfx"):
+		_audio.play_miss_sfx()
 	if _audio != null and _audio.has_method("set_instrument_active"):
 		_audio.set_instrument_active(false)
 	_update_hud()
@@ -1339,19 +1362,6 @@ func _build_hud() -> void:
 	_banner.add_theme_constant_override("outline_size", 6)
 	_banner.add_theme_color_override("font_outline_color", ThemeFactoryScript.BG)
 	_banner.visible = false
-
-	_instrument_image = TextureRect.new()
-	_instrument_image.position = _instrument_base_position
-	_instrument_image.size = Vector2(292, 320)
-	_instrument_image.pivot_offset = Vector2(146, 160)
-	_instrument_image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_instrument_image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_instrument_image.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var image_path := str(_piece.get("imagePath", ""))
-	if ResourceLoader.exists(image_path):
-		_instrument_image.texture = load(image_path) as Texture2D
-	_instrument_image.modulate = Color(1.0, 1.0, 1.0, 0.96)
-	add_child(_instrument_image)
 
 	_live_stars.clear()
 	for index in range(3):
@@ -1744,10 +1754,6 @@ func _draw_left_panel() -> void:
 	var panel := LEFT_PANEL_RECT
 	draw_rect(panel, Color(ThemeFactoryScript.BG, 0.34), true)
 	draw_rect(panel, Color(ThemeFactoryScript.NEON_CYAN, 0.40), false, 1.5)
-	# Podium glow under the protagonist guitar.
-	var podium_center := Vector2(panel.position.x + panel.size.x * 0.5, 408.0)
-	draw_circle(podium_center, 150.0, Color(ThemeFactoryScript.NEON_MAGENTA, 0.09))
-	draw_circle(podium_center, 96.0, Color(ThemeFactoryScript.NEON_CYAN, 0.07))
 	# Score card.
 	var card := Rect2(24, 416, 276, 284)
 	draw_rect(card, Color(ThemeFactoryScript.BG, 0.58), true)

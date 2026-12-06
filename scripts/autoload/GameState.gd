@@ -12,8 +12,8 @@ const SAVE_VERSION := 3
 const MAX_LEVEL := 10
 const BASE_SLOTS := 5
 const MAX_SLOTS := 6
-const COLLECTION_TOTAL := 12
-const HALF_COLLECTION := 6
+const COLLECTION_TOTAL := 10
+const HALF_COLLECTION := 5
 
 const STARTER_PIECE_ID := "squier_tele_butterscotch"
 
@@ -225,6 +225,38 @@ func get_pieces() -> Array:
 	return result
 
 
+func buy_piece(piece_id: String, persist: bool = true) -> Dictionary:
+	_ensure_catalogs_loaded()
+	var result := {
+		"ok": false,
+		"reason": "",
+		"pieceId": piece_id,
+		"coins": coins,
+		"cost": 0,
+		"coupons": [],
+	}
+	var piece: Dictionary = _pieces_by_id.get(piece_id, {})
+	if piece.is_empty():
+		result["reason"] = "unknown_piece"
+		return result
+	if pieces_collected.has(piece_id):
+		result["ok"] = true
+		result["reason"] = "already_owned"
+		return result
+	var cost := maxi(0, int(piece.get("priceCoins", 0)))
+	result["cost"] = cost
+	if coins < cost:
+		result["reason"] = "insufficient_coins"
+		return result
+	coins -= cost
+	var collect := collect_piece(piece, persist)
+	result["ok"] = true
+	result["reason"] = "purchased"
+	result["coins"] = coins
+	result["coupons"] = collect.get("coupons", [])
+	return result
+
+
 func collect_piece(piece: Dictionary, persist: bool = true) -> Dictionary:
 	var is_new := false
 	var piece_id := str(piece.get("id", ""))
@@ -269,15 +301,7 @@ func get_song_ids() -> Array[String]:
 
 func is_song_unlocked(song_id: String) -> bool:
 	_ensure_catalogs_loaded()
-	var song: Dictionary = _songs_by_id.get(song_id, {})
-	if song.is_empty():
-		return false
-	if level < int(song.get("unlockLevel", 1)):
-		return false
-	var cost := int(song.get("unlockCost", 0))
-	if cost <= 0:
-		return true
-	return unlocked_songs.has(song_id)
+	return not (_songs_by_id.get(song_id, {}) as Dictionary).is_empty()
 
 
 ## Buys a coin-locked song. Returns `{ok, reason, coins, songId}`.
@@ -394,7 +418,8 @@ func compute_stars(score: int, song_id: String, difficulty: String,
 ## Applies a finished song: score, coins, XP, best stars and the reward guitar.
 ## `mode` records which duration master was played ("full" by default).
 func record_song_result(song_id: String, difficulty: String,
-		score: int, stars: int, mode: String = "full") -> Dictionary:
+		score: int, stars: int, mode: String = "full",
+		extra_coins: int = 0, extra_xp: int = 0) -> Dictionary:
 	var previous_level := level
 	var per_song: Variant = song_stars.get(song_id, {})
 	if not per_song is Dictionary:
@@ -406,9 +431,9 @@ func record_song_result(song_id: String, difficulty: String,
 
 	total_score = maxi(0, total_score + maxi(0, score))
 	runs_completed += 1
-	var coins_gained := maxi(0, int(round(float(score) / COINS_PER_SCORE)))
+	var coins_gained := maxi(0, int(round(float(score) / COINS_PER_SCORE)) + maxi(0, extra_coins))
 	coins += coins_gained
-	var xp_gained := maxi(0, int(round(float(score) / 10.0)))
+	var xp_gained := maxi(0, int(round(float(score) / 10.0)) + maxi(0, extra_xp))
 	add_xp(xp_gained)
 
 	var new_pieces: Array[String] = []

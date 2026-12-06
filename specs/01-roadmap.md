@@ -22,23 +22,28 @@ Resumen de los hitos ya implementados y verificables en el repositorio:
 
 ## 2. Pendiente (Backlog Spec-First)
 
-Los siguientes módulos se diseñarán e implementarán uno a uno bajo especificaciones individuales (`specs/02-...`, `specs/03-...`, etc.):
+Los siguientes módulos se diseñarán e implementarán de forma secuencial bajo especificaciones individuales (`specs/02-...`, `specs/03-...`, etc.):
 
-### `02-armeria-y-pulido-3d` — Armería Interna, Perks, Pulido 3D y Feedback (Prioridad Alta)
-- **Desbloqueo total de setlist:** Todas las 6 canciones y sus 4 dificultades (`easy`, `normal`, `hard`, `expert`) disponibles desde el inicio sin candados ni costo de desbloqueo.
-- **Armería Interna en `data/pieces.json`:** Ampliar el catálogo con guitarras exóticas (Flying V, Explorer, Warlock, Double-Neck, Cyber-Carbon, modelos icónicos) comprables con `Coins` dentro del juego. Conservar `productSlug` como puente opcional secundario, eliminando botones invasivos de compra externa en cada guitarra.
-- **Perks pasivos tangibles en pista:** Cada guitarra otorgará efectos reales en `FretboardView.gd` / `GameState.gd` (multiplicador de `Coins` `+10%` a `+25%`, multiplicador de XP/Score, ventana `PERFECT`/`GOOD` más amplia, carga o duración extra de Overdrive `+1s` a `+2.5s`, escudo de `Crowd Meter` ante `MISS`).
-- **Pulido 3D y Gameplay:** Sustains con cuerpo visual más grueso y legible, feedback visual/sonoro claro al fallar notas o pulsar carriles vacíos, y retrocompatibilidad opcional de `"mode"` en `ReplayCodec.gd`.
+1. **`02-armeria-y-pulido-3d`** — Dejar la versión Web/Desktop al 100% ahora (Prioridad Inmediata).
+2. **`03-controles-tactiles-y-android`** — Adaptación táctil y build descargable móvil/Android.
+3. **`04-supabase-cloud-sync`** — Conexión con Supabase (esquema `mansion`) para login unificado y descuentos progresivos.
+4. **`05-limpieza-legacy`** — Retiro seguro de código obsoleto.
 
-### `03-controles-tactiles-y-android` — Experiencia Móvil y Export Android
+### `02-armeria-y-pulido-3d` — Versión Web/Desktop 100%: Armería 3D Real (.glb) y Pulido AAA (Implementada)
+- **Setlist 100% libre:** Todas las 6 canciones y sus 4 dificultades (`easy`, `normal`, `hard`, `expert`) en modos `full` y `short` disponibles desde el primer segundo.
+- **Armería Interna de 10 Guitarras Exóticas 3D (`data/pieces.json` + `assets/models/guitars/*.glb`):** Modelos 3D `.glb` reales (`stratocaster.glb`, `lespaul.glb`, `bajo.glb`, `acustica.glb`) con variantes de materiales PBR (`metallic`, `roughness`, `rim_enabled`) girando en escenario 3D iluminado, comprables con `Coins` (`0` la inicial, `350` a `5500` las demás), eliminando `VectorGuitar.gd` del flujo visual.
+- **UI AAA en 3 Pestañas (`HangarView.gd`):** Navegación superior dedicada en `[ JUGAR ]`, `[ ARMERÍA 3D ]` y `[ PERFIL & PREMIOS ]` (con tarjeta preparada para Supabase esquema `mansion`).
+- **Escenario 3D y Neón Saturado (`FretboardStage3D.gd`):** Fondo negro abismal (`#03040A`), niebla (`#050714`), colores neón `unshaded` (`#FF0055`, `#00FF66`, `#00E5FF`, `#FFD600`), dos muros monumentales de amplificadores (16 conos grandes por muro), consola/puente 3D bajo los receptores `A S J K` y gemas 3D biseladas con estelas de sustain volumétricas.
+
+### `03-controles-tactiles-y-android` — Adaptación Táctil y Build Descargable Móvil/Android
 - Refinar zonas táctiles multi-touch en `FretboardView.gd` para pantallas móviles (carriles `A/S/J/K` y activación táctil de Overdrive).
 - Ajustar escalado de HUD y legibilidad en resoluciones móviles.
 - Configurar preset de exportación Android en `export_presets.cfg` y validar rendimiento en dispositivo.
 
-### `04-supabase-cloud-sync` — Integración HTTP REST con Supabase (`studio_run`)
-- Conectar Godot vía `HTTPRequest` nativo con Supabase Auth y PostgREST (compartiendo proyecto con `mansion_instrumental`, aislado en el esquema `studio_run`).
-- Mantener `SaveManager.gd` (`localStorage` / `user://save.json`) como **modo invitado y caché offline**, sincronizando progreso (`xp`, `level`, `coins`, guitarras desbloqueadas, `song_scores` por `songId + mode + difficulty`, cupones) al iniciar sesión.
-- Habilitar leaderboards globales por canción, modo y dificultad.
+### `04-supabase-cloud-sync` — Conexión con Supabase (Esquema `mansion`)
+- Conectar Godot vía `HTTPRequest` nativo con Supabase Auth y PostgREST usando el esquema individual **`mansion`** compartido entre la tienda y Studio Run (inicio de sesión opcional, nivel, XP, guitarras desbloqueadas, récords por `songId + mode + difficulty` y beneficios/descuentos progresivos cruzados).
+- Mantener `SaveManager.gd` (`localStorage` / `user://save.json`) como **modo invitado y caché offline**.
+- Habilitar leaderboards globales y habilidades especiales de las guitarras exóticas.
 
 ### `05-limpieza-legacy` — Retiro Seguro de Código Obsoleto
 - Eliminar o archivar definitivamente `data/studios.json`, `scenes/Boot.tscn`, `HomeView.gd`, `CollectionView.gd` y los tests `test_fase1..3c.gd` / `test_rhythm_core.gd` una vez verificada la estabilidad de los hitos anteriores.
