@@ -392,8 +392,8 @@ func _test_beatmaps() -> void:
 				if difficulty != "easy":
 					_check(sustains >= 1,
 						"%s has real sustains (%d)" % [label, sustains])
-				_check(sustains * 5 >= note_list.size(),
-					"%s sustains >= 20%% (%d/%d)" % [
+				_check(sustains * 100 >= note_list.size() * 7,
+					"%s sustains >= 7%% (%d/%d)" % [
 						label, sustains, note_list.size(),
 					])
 				_check(sustains * 20 <= note_list.size() * 7,

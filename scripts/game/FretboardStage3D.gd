@@ -103,6 +103,7 @@ var _overdrive_rain: CPUParticles3D
 var _overdrive_beams: Array[MeshInstance3D] = []
 var _overdrive_lightning: Array[Dictionary] = []
 var _thunder_flash := 0.0
+var _manual_lightning_timer := 0.0
 var _receptor_core_materials: Array[StandardMaterial3D] = []
 var _sustain_material: StandardMaterial3D
 var _spotlights: Array[Dictionary] = []
@@ -142,19 +143,48 @@ func _ready() -> void:
 	_built = true
 
 
-## Applies the browser-only GPU budget after the full stage is built. On
-## desktop every setting stays exactly as authored.
+## Applies the browser-only GPU budget after the full stage is built. Defaults
+## to full ULTRA HDR bloom on both Web and Desktop so Web matches Desktop;
+## players on low-end PCs can toggle down to NORMAL anytime.
 func _apply_web_gpu_profile() -> void:
-	if not OS.has_feature("web"):
+	var gs := get_node_or_null("/root/GameState")
+	var want_glow := true
+	if gs != null and gs.has_method("is_ultra_neon_glow"):
+		want_glow = bool(gs.is_ultra_neon_glow())
+	if OS.has_feature("web"):
+		var viewport := get_viewport()
+		if viewport != null:
+			viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+			viewport.scaling_3d_scale = 0.85 if want_glow else WEB_3D_SCALE
+	set_ultra_glow(want_glow)
+
+
+func set_ultra_glow(enabled: bool) -> void:
+	if _environment == null:
 		return
-	var viewport := get_viewport()
-	if viewport != null:
-		viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-		viewport.scaling_3d_scale = WEB_3D_SCALE
-	if _environment != null:
-		# Disable costly RGBA16F HDR bloom passes in WebGL 2 single-threaded;
-		# compensated with saturated emissive materials and additive halos.
-		_environment.glow_enabled = false
+	_environment.glow_enabled = enabled
+	if OS.has_feature("web"):
+		var viewport := get_viewport()
+		if viewport != null:
+			viewport.scaling_3d_scale = 0.85 if enabled else WEB_3D_SCALE
+	if enabled:
+		_environment.set_glow_level(0, 1.0)
+		_environment.set_glow_level(1, 1.0)
+		_environment.set_glow_level(2, 1.0)
+		_environment.set_glow_level(3, 0.8)
+		_environment.set_glow_level(4, 0.4)
+		_environment.set_glow_level(5, 0.0)
+		_environment.set_glow_level(6, 0.0)
+		_environment.glow_intensity = 1.55
+		_environment.glow_strength = 1.25
+		_environment.glow_bloom = 0.38
+		_environment.glow_hdr_threshold = 0.45
+		_environment.glow_hdr_scale = 2.5
+
+
+func trigger_sky_lightning(intense: bool = false) -> void:
+	_manual_lightning_timer = 0.75 if intense else 0.55
+	shake(0.32 if intense else 0.22)
 
 
 ## 25% fewer simultaneous particles on Web, same emission shape, lifetime and
@@ -445,6 +475,7 @@ func update_state(delta: float, state: Dictionary) -> void:
 	_miss_shake = maxf(0.0, _miss_shake - delta * 1.5)
 	if _miss_shake < 0.005:
 		_miss_shake = 0.0
+	_manual_lightning_timer = maxf(0.0, _manual_lightning_timer - delta)
 	if _overdrive != _overdrive_was_active:
 		_overdrive_was_active = _overdrive
 		_apply_overdrive_colors()
@@ -1057,32 +1088,23 @@ func _build_lasers() -> void:
 	]
 	for index in range(6):
 		var pivot := Node3D.new()
-		pivot.position = Vector3(-3.5 + float(index) * 1.4, 4.8, -19.0)
+		# Far behind and high above the horizon so beams sweep in naturally with no floating origin dots.
+		pivot.position = Vector3(-8.5 + float(index) * 3.4, 14.5, -38.0)
 		add_child(pivot)
 
 		var beam := MeshInstance3D.new()
 		var beam_mesh := CylinderMesh.new()
-		beam_mesh.top_radius = 0.045
-		beam_mesh.bottom_radius = 0.30
-		beam_mesh.height = 24.0
-		beam_mesh.radial_segments = 8
+		beam_mesh.top_radius = 0.055
+		beam_mesh.bottom_radius = 0.34
+		beam_mesh.height = 54.0
+		beam_mesh.radial_segments = 10
 		beam.mesh = beam_mesh
 		# Cylinder axis Y -> point it forward/down along +Z before sweeping.
 		beam.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-		beam.position = Vector3(0.0, 0.0, 12.0)
+		beam.position = Vector3(0.0, 0.0, 27.0)
 		var material := _make_additive(Color(laser_colors[index], 0.24))
 		beam.material_override = material
 		pivot.add_child(beam)
-
-		var lens := MeshInstance3D.new()
-		var lens_mesh := SphereMesh.new()
-		lens_mesh.radius = 0.16
-		lens_mesh.height = 0.32
-		lens_mesh.radial_segments = 10
-		lens_mesh.rings = 5
-		lens.mesh = lens_mesh
-		lens.material_override = _lane_materials[index % LANE_COUNT]
-		pivot.add_child(lens)
 
 		_lasers.append({
 			"pivot": pivot,
@@ -1104,7 +1126,7 @@ func _build_spotlights() -> void:
 	]
 	for index in range(4):
 		var pivot := Node3D.new()
-		pivot.position = Vector3(-5.4 + float(index) * 3.6, 7.2, -3.2)
+		pivot.position = Vector3(-5.8 + float(index) * 3.85, 13.0, -4.5)
 		pivot.rotation_degrees = Vector3(
 			-16.0 + float(index % 2) * 8.0,
 			-12.0 + float(index) * 8.0,
@@ -1114,26 +1136,16 @@ func _build_spotlights() -> void:
 
 		var cone := MeshInstance3D.new()
 		var cone_mesh := CylinderMesh.new()
-		cone_mesh.top_radius = 0.08
-		cone_mesh.bottom_radius = 1.75
-		cone_mesh.height = 10.6
+		cone_mesh.top_radius = 0.10
+		cone_mesh.bottom_radius = 2.05
+		cone_mesh.height = 17.6
 		cone_mesh.radial_segments = 20
 		cone.mesh = cone_mesh
-		cone.position = Vector3(0.0, -5.2, 0.0)
+		cone.position = Vector3(0.0, -8.8, 0.0)
 		var material := _make_additive(Color(colors[index], 0.10))
 		cone.material_override = material
 		cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		pivot.add_child(cone)
-
-		var lens := MeshInstance3D.new()
-		var lens_mesh := SphereMesh.new()
-		lens_mesh.radius = 0.20
-		lens_mesh.height = 0.40
-		lens_mesh.radial_segments = 12
-		lens_mesh.rings = 6
-		lens.mesh = lens_mesh
-		lens.material_override = _lane_materials[index % LANE_COUNT]
-		pivot.add_child(lens)
 
 		_spotlights.append({
 			"pivot": pivot,
@@ -1822,6 +1834,23 @@ func _build_receptors() -> void:
 		pillar.visible = false
 		root.add_child(pillar)
 
+		# Soft outer fake-bloom halo around the beam (zero GPU HDR cost on Web!).
+		var pillar_halo := MeshInstance3D.new()
+		var halo_cyl := CylinderMesh.new()
+		halo_cyl.top_radius = 0.25
+		halo_cyl.bottom_radius = 0.32
+		halo_cyl.height = 7.5
+		halo_cyl.radial_segments = 16
+		halo_cyl.cap_top = false
+		halo_cyl.cap_bottom = false
+		pillar_halo.mesh = halo_cyl
+		pillar_halo.position = Vector3(0.0, 3.70, 0.0)
+		var pillar_halo_material := _make_light_beam_material(color)
+		pillar_halo.material_override = pillar_halo_material
+		pillar_halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pillar_halo.visible = false
+		root.add_child(pillar_halo)
+
 		# GPU spark burst (the CPU burst below stays as a WebGL-safe fallback).
 		var headless := DisplayServer.get_name() == "headless"
 		var gpu_burst: GPUParticles3D = null
@@ -1863,6 +1892,8 @@ func _build_receptors() -> void:
 			"flames": flames,
 			"pillar": pillar,
 			"pillar_material": pillar_material,
+			"pillar_halo": pillar_halo,
+			"pillar_halo_material": pillar_halo_material,
 			"bevel": bevel,
 			"chrome_ring": chrome_ring,
 			"core": core,
@@ -2255,6 +2286,13 @@ func _update_receptors(state: Dictionary, delta: float) -> void:
 			)
 			pillar_material.set_shader_parameter("beam_color", pillar_color)
 			pillar_material.set_shader_parameter("intensity", clampf(pillar_boost * 1.25, 0.0, 1.8))
+			var pillar_halo := receptor.get("pillar_halo") as MeshInstance3D
+			var pillar_halo_mat := receptor.get("pillar_halo_material") as ShaderMaterial
+			if pillar_halo != null and pillar_halo_mat != null:
+				pillar_halo.visible = pillar.visible
+				pillar_halo.scale = pillar.scale
+				pillar_halo_mat.set_shader_parameter("beam_color", pillar_color)
+				pillar_halo_mat.set_shader_parameter("intensity", clampf(pillar_boost * 0.42, 0.0, 0.65))
 
 
 func _update_frets() -> void:
@@ -2375,17 +2413,20 @@ func _update_environment_pulse() -> void:
 				vibrate = float((_receptors[lane] as Dictionary).get("flash", 0.0))
 			string.position.x = float(LANE_X[lane]) + sin(_stage_time * 84.0 + float(lane)) * 0.035 * vibrate
 
-	# Overdrive sky lightning & thunder flashes in the distant background.
+	# Sky lightning & thunder flashes (both during Overdrive AND on 50-combo thunder milestones!).
 	_thunder_flash = 0.0
+	var manual_active := _manual_lightning_timer > 0.0
 	for entry: Dictionary in _overdrive_lightning:
 		var bolt_root := entry["root"] as Node3D
 		var bolt_mat := entry["material"] as StandardMaterial3D
 		var base_col: Color = entry["color"]
 		var phase := float(entry["phase"])
-		if not _overdrive:
+		if not _overdrive and not manual_active:
 			bolt_root.visible = false
 			continue
 		var strike := pow(maxf(0.0, sin(_stage_time * 9.5 + phase) * sin(_stage_time * 4.3 + phase * 1.7)), 3.0)
+		if manual_active:
+			strike = maxf(strike, clampf(_manual_lightning_timer * 1.8, 0.0, 1.0) * (0.65 + 0.35 * sin(_stage_time * 38.0 + phase)))
 		var is_striking := strike > 0.18
 		bolt_root.visible = is_striking
 		if is_striking:
@@ -2492,10 +2533,11 @@ func _apply_environment_mood(pulse: float) -> void:
 		).lerp(Color("#88D8FF"), _thunder_flash * 0.35)
 		_environment.fog_density = 0.010
 	else:
-		_environment.background_color = Color("#03040A")
-		_environment.ambient_light_color = Color("#1A2344")
-		_environment.ambient_light_energy = 0.72 + 0.14 * pulse
-		_environment.fog_light_color = Color("#08041C")
+		var base_bg := Color("#03040A").lerp(Color("#243C5A"), _thunder_flash * 0.45)
+		_environment.background_color = base_bg
+		_environment.ambient_light_color = Color("#1A2344").lerp(Color("#88D8FF"), _thunder_flash * 0.4)
+		_environment.ambient_light_energy = 0.72 + 0.14 * pulse + 0.45 * _thunder_flash
+		_environment.fog_light_color = Color("#08041C").lerp(Color("#4488CC"), _thunder_flash * 0.35)
 		_environment.fog_density = 0.006 + 0.001 * pulse
 
 

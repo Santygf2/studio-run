@@ -63,11 +63,10 @@ Dejar la versión **Web y Desktop al 100%** mediante:
   2. **`[ ARMERÍA 3D ]`:** Escenario 3D limpio (`enter_armory()`) con la guitarra `.glb` gigante girando en el centro-izquierda, carrusel inferior de 10 guitarras y mejoras/compras con `Coins`.
   3. **`[ PERFIL & PREMIOS ]`:** Nivel, rango, XP, estadísticas, los 3 cupones de Mansión Instrumental y tarjeta preparada para el próximo login con Supabase (`esquema mansion`).
 
-### 2.7 Optimización Máxima de Fluidez en WebGL 2 (`FretboardStage3D.gd`)
-- En Web (`OS.has_feature("web")`):
-  - Desactivar `environment.glow_enabled = false` (evita el framebuffer flotante `RGBA16F` costoso en WebGL 2 single-threaded), compensado con materiales emisivos saturados y halos aditivos ligeros.
-  - Ajustar `get_viewport().scaling_3d_scale = 0.75` en el `SubViewport` 3D (manteniendo el HUD 2D al 100%).
-- En Desktop nativo: mantener `environment.glow_enabled = true`.
+### 2.7 Calidad Neón ULTRA por Defecto, Truenos Reales y Balance Final
+- **Brillo Neón (`GameState.ultra_neon_glow`):** Arranca en **`ULTRA`** (`glow_enabled = true`, `glow_intensity = 1.55`, `glow_bloom = 0.38`, `scaling_3d_scale = 0.85` en Web) para que Web se vea igual a Godot Desktop, con selector **`NEÓN: NORMAL / ULTRA`** en barra superior y menú de Pausa + `pillar_halo` (fake bloom ligero) siempre activo.
+- **Audio de Truenos Reales:** 3 grabaciones reales recortadas al pico del impacto (`assets/audio/sfx/thunder_1..3.wav`, `3.4 s` c/u) rotadas aleatoriamente cada **50 notas seguidas** y al activar Overdrive (`Espacio`).
+- **Balance de Jugabilidad:** Overdrive en `50` aciertos con gracia de `3` fallos al estar cargado; 3 estrellas con precisión `>= 96%` y umbral `x2.85`; Crowd Meter con drenaje acelerado por racha de fallos (`5.8` base hasta `x2.5`); pausa de `5.0 s` (`¡CANCIÓN COMPLETADA!`) antes de abrir `PostRunView`; peso Web final **`11.06 MB` gzip** (`< 15 MB`).
 
 ---
 

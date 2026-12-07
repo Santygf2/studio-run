@@ -203,6 +203,9 @@ var _noise_player: AudioStreamPlayer
 var _preview_player: AudioStreamPlayer
 var _sfx_player: AudioStreamPlayer
 var _miss_sfx_player: AudioStreamPlayer
+var _thunder_sfx_player: AudioStreamPlayer
+var _thunder_strike_stream: AudioStream
+var _thunder_overdrive_stream: AudioStream
 var _miss_sfx_stream: AudioStreamWAV
 
 var _backing_player: AudioStreamPlayer
@@ -820,6 +823,8 @@ func stop_all() -> void:
 		_sfx_player.stop()
 	if _miss_sfx_player != null:
 		_miss_sfx_player.stop()
+	if _thunder_sfx_player != null:
+		_thunder_sfx_player.stop()
 	_running = false
 	_master_pos = 0.0
 	_volume_factor = 1.0
@@ -992,6 +997,36 @@ func get_miss_sfx_player() -> AudioStreamPlayer:
 	return _miss_sfx_player
 
 
+func play_thunder_sfx(intense: bool = false) -> void:
+	_ensure_ready()
+	if _thunder_sfx_player == null:
+		return
+	# Prefer real recorded thunder clips if dropped into assets/audio/sfx/thunder_1..3 (.ogg/.wav).
+	var real_candidates: Array[String] = []
+	for idx in range(1, 5):
+		for ext in ["ogg", "wav"]:
+			var p := "res://assets/audio/sfx/thunder_%d.%s" % [idx, ext]
+			if ResourceLoader.exists(p):
+				real_candidates.append(p)
+	var stream: AudioStream = null
+	if not real_candidates.is_empty():
+		var pick := real_candidates[randi() % real_candidates.size()]
+		stream = load(pick) as AudioStream
+	else:
+		if _thunder_strike_stream == null and ResourceLoader.exists("res://assets/audio/sfx/thunder_strike.wav"):
+			_thunder_strike_stream = load("res://assets/audio/sfx/thunder_strike.wav") as AudioStream
+		if _thunder_overdrive_stream == null and ResourceLoader.exists("res://assets/audio/sfx/thunder_overdrive.wav"):
+			_thunder_overdrive_stream = load("res://assets/audio/sfx/thunder_overdrive.wav") as AudioStream
+		stream = _thunder_overdrive_stream if (intense and _thunder_overdrive_stream != null) else _thunder_strike_stream
+	if stream == null:
+		return
+	_thunder_sfx_player.stream = stream
+	_thunder_sfx_player.volume_db = 2.0 if intense else 0.5
+	_thunder_sfx_player.pitch_scale = randf_range(0.94, 1.06)
+	_thunder_sfx_player.stop()
+	_thunder_sfx_player.play(0.0)
+
+
 func _build_miss_sfx_stream() -> AudioStreamWAV:
 	var sample_rate := 22050
 	var duration := 0.11
@@ -1145,6 +1180,8 @@ func _ensure_aux_players() -> void:
 		_sfx_player = _create_player()
 	if _miss_sfx_player == null:
 		_miss_sfx_player = _create_player()
+	if _thunder_sfx_player == null:
+		_thunder_sfx_player = _create_player()
 
 
 func _ensure_track_players() -> void:

@@ -59,7 +59,7 @@ studio-run/
 │   └── studios.json               # [LEGACY] Estudios del MVP roguelite anterior
 ├── assets/
 │   ├── audio/songs/               # 12 archivos .ogg (_full.ogg y _short.ogg) para Desktop
-│   ├── audio/sfx/                 # studio_noise.ogg, select_common/rare/legendary.ogg
+│   ├── audio/sfx/                 # studio_noise.ogg, select_common/rare/legendary.ogg, thunder_1..3.wav (truenos reales recortados)
 │   └── models/guitars/            # 4 modelos 3D .glb reales optimizados (stratocaster, lespaul, bajo, acustica)
 │   └── images/                    # Miniaturas de guitarras/productos
 ├── tools/
@@ -86,10 +86,15 @@ studio-run/
   - Los archivos `_full.ogg` y `_short.ogg` se sirven como estáticos en `../mansion_instrumental/public/studio-run/audio/songs/` y **no** inflan `index.pck`.
 
 ### 3.2 Gameplay 3D y Juicio (`FretboardView.gd` + `FretboardStage3D.gd`)
-- **Escenario 3D:** `FretboardStage3D` se renderiza en un `SubViewport` (escalado al 80% en WebGL 2 para mantener 60 FPS) usando únicamente mallas procedurales, materiales aditivos/unshaded y `CPUParticles3D`.
-- **Controles:** 4 carriles (`A`, `S`, `J`, `K`) + `Space` (Overdrive) + `P`/`Esc` (Pausa). Antes de iniciar la pista corre el conteo `3 · 2 · 1 · ¡ROCK!` (`COUNTDOWN_SECONDS = 2.4`).
-- **Mecánicas:** Notas simples (`BASE_NOTE_SCORE = 120.0`), acordes (`CHORD_BONUS = 60`), sustains (`duration >= 0.35s`, ticks cada `0.10s`), `Crowd Meter` (0–100) y **Overdrive** (8.0 s, multiplicador `x8`).
-- **Regla visual:** Cero glifos Unicode propensos a fallar en Web (`★`); todas las estrellas y rangos se dibujan con `VectorStar.gd` o `_draw()`.
+- **Escenario 3D:** `FretboardStage3D` se renderiza en un `SubViewport` (cámara cercana `(0, 3.85, 7.35)` estilo *Guitar Flash*, mástil con shader de madera oscura, trastes cromados, receptores hexagonales 3D sobre consola metálica, 2 muros Marshall de 16 conos por lado, luces/láseres desde el fondo sin lentes flotantes, rayos en el cielo y `CPUParticles3D`). Arranca con **`NEÓN: ULTRA` (HDR Glow)** activo por defecto en Web y Desktop, con selector **`NEÓN: NORMAL / ULTRA`** en el menú superior y en Pausa (`P`/`Esc`).
+- **Haces de luz y Truenos:** El haz vertical GLSL angosto (`pillar` + `pillar_halo` de halo suave) solo se enciende al acertar una nota correctamente y permanece activo durante toda la nota sostenida. `AudioDirector.play_thunder_sfx()` rota aleatoriamente entre los 3 truenos reales recortados (`thunder_1..3.wav`) cada **50 notas seguidas** y 1 vez al activar Overdrive (`Espacio`).
+- **Controles y Flujo:** 4 carriles (`A`, `S`, `J`, `K`) + `Space` (Overdrive) + `P`/`Esc` (Pausa). Conteo inicial `3 · 2 · 1 · ¡ROCK!` (`2.4 s`) y **pausa final de `5.0 s`** (`¡CANCIÓN COMPLETADA!`) antes de abrir `PostRunView`.
+- **Balance de Dificultad:**
+  - **Overdrive x8:** Requiere `50` aciertos para cargarse (`OVERDRIVE_HITS_TO_FILL = 50.0`), dura `8.0 s`, otorga `+250 Coins` + `+15% Crowd`, y cuando está al 100% tiene **protección de 3 fallos** (`OVERDRIVE_READY_MISS_GRACE = 3`) antes de empezar a descargarse.
+  - **3 Estrellas:** Exige puntaje `x2.85` en el 3.er umbral (`x1.35` en el 2.º) y precisión mínima de **`96%`** (`THREE_STAR_MIN_ACCURACY = 0.96`).
+  - **Crowd Meter:** Drenaje base acelerado (`MISS_DRAIN = 5.8`, `EMPTY_DRAIN = 6.5`) con multiplicador de racha de fallos consecutivos (`+25%` por fallo seguido hasta `x2.5`).
+  - **Sustains:** Rebalanceados en los 48 beatmaps (`~7.9%` Fácil, `~11.5%` Normal, `~17.7%` Difícil, `~20.6%` Experto).
+- **Regla visual:** Cero glifos Unicode problemáticos en Web (`★`, `→`); todas las estrellas se dibujan con `VectorStar.gd` y los separadores usan `·`.
 
 ### 3.3 Persistencia y Economía (`SaveManager.gd` + `GameState.gd`)
 - **Clave Web:** `localStorage["mansion-instrumental:studio-run:v1"]`.

@@ -46,21 +46,24 @@ const SUSTAIN_TICK_SECONDS := 0.10
 const SUSTAIN_TICK_SCORE := 22.0
 const SUSTAIN_COMPLETE_BONUS := 80
 const CHORD_BONUS := 60
-const CROWD_PERFECT := 1.2
-const CROWD_GOOD := 0.6
-const MISS_DRAIN := 2.5
-const EMPTY_DRAIN := 3.0
-const TAIL_DRAIN := 2.0
+const CROWD_PERFECT := 1.6
+const CROWD_GOOD := 0.8
+const MISS_DRAIN := 5.8
+const EMPTY_DRAIN := 6.5
+const TAIL_DRAIN := 3.5
 
 ## 3 · 2 · 1 · ¡ROCK! gate before the first note reaches the receptors.
 const COUNTDOWN_SECONDS := 2.4
 const ROCK_FLASH_SECONDS := 0.55
 
 const OVERDRIVE_MAX := 100.0
-const OVERDRIVE_HITS_TO_FILL := 15.0
+const OVERDRIVE_HITS_TO_FILL := 50.0
 const OVERDRIVE_SECONDS := 8.0
 const OVERDRIVE_MULTIPLIER := 8
 const OVERDRIVE_MISS_PENALTY := 25.0
+const OVERDRIVE_READY_MISS_GRACE := 3
+const THREE_STAR_MIN_ACCURACY := 0.96
+const END_DELAY_SECONDS := 5.0
 
 const FALLBACK_PAD_CENTERS := [452.0, 588.0, 724.0, 860.0]
 
@@ -100,12 +103,16 @@ var _max_combo := 0
 var _perfect := 0
 var _good := 0
 var _miss := 0
+var _miss_streak := 0
 var _chords := 0
 var _crowd := 50.0
 
 var _overdrive_energy := 0.0
+var _overdrive_ready_misses := 0
 var _overdrive_active := false
 var _overdrive_timer := 0.0
+var _overdrive_thunder_timer := 0.0
+var _ending_delay := -1.0
 var _overdrive_bonus_coins := 0
 var _overdrive_extra_coins := 0
 var _overdrive_extra_xp := 0
@@ -421,23 +428,33 @@ func get_multiplier() -> int:
 
 
 func get_live_stars() -> int:
+	var stars := 0
 	if _game_state != null and _game_state.has_method("compute_stars"):
-		return int(_game_state.compute_stars(
+		stars = int(_game_state.compute_stars(
 			_score, get_song_id(), _difficulty, _mode
 		))
-	var thresholds := _star_thresholds()
-	var stars := 0
-	for index in range(thresholds.size()):
-		if float(_score) >= float(thresholds[index]):
-			stars = index + 1
-	return clampi(stars, 0, 3)
+	else:
+		var thresholds := _star_thresholds()
+		for index in range(thresholds.size()):
+			if float(_score) >= float(thresholds[index]):
+				stars = index + 1
+	stars = clampi(stars, 0, 3)
+	if stars >= 3:
+		var hits := _perfect + _good
+		var total_judged := hits + _miss
+		if total_judged > 0 and (float(hits) / float(total_judged)) < THREE_STAR_MIN_ACCURACY:
+			stars = 2
+	return stars
 
 
 ## Fills the Overdrive meter. Public for UI/tests; hits add small amounts.
 func add_overdrive_energy(amount: float) -> void:
 	if _overdrive_active:
 		return
+	var was_ready := is_overdrive_ready()
 	_overdrive_energy = clampf(_overdrive_energy + amount, 0.0, OVERDRIVE_MAX)
+	if not was_ready and is_overdrive_ready():
+		_overdrive_ready_misses = 0
 	_update_hud()
 	queue_redraw()
 
@@ -452,6 +469,7 @@ func activate_overdrive() -> bool:
 		return false
 	_overdrive_active = true
 	_overdrive_timer = OVERDRIVE_SECONDS
+	_overdrive_thunder_timer = 1.65
 	_overdrive_energy = OVERDRIVE_MAX
 	_overdrive_bonus_coins += 250
 	_crowd = clampf(_crowd + 15.0, 0.0, 100.0)
@@ -459,8 +477,12 @@ func activate_overdrive() -> bool:
 	_spawn_banner("¡OVERDRIVE x8! +250 COINS")
 	if _stage != null and _stage.has_method("set_overdrive"):
 		_stage.set_overdrive(true)
+	if _stage != null and _stage.has_method("trigger_sky_lightning"):
+		_stage.trigger_sky_lightning(true)
 	if _audio != null and _audio.has_method("set_overdrive"):
 		_audio.set_overdrive(true)
+	if _audio != null and _audio.has_method("play_thunder_sfx"):
+		_audio.play_thunder_sfx(true)
 	_update_hud()
 	queue_redraw()
 	return true
@@ -877,11 +899,15 @@ func _reset_run_state() -> void:
 	_perfect = 0
 	_good = 0
 	_miss = 0
+	_miss_streak = 0
 	_chords = 0
 	_crowd = 50.0
 	_overdrive_energy = 0.0
+	_overdrive_ready_misses = 0
 	_overdrive_active = false
 	_overdrive_timer = 0.0
+	_overdrive_thunder_timer = 0.0
+	_ending_delay = -1.0
 	_overdrive_bonus_coins = 0
 	_overdrive_extra_coins = 0
 	_overdrive_extra_xp = 0
@@ -977,8 +1003,15 @@ func _apply_hit(index: int, judgment: String) -> Dictionary:
 		_overdrive_extra_coins += maxi(1, int(round(float(hit_score) / 300.0)))
 		_overdrive_extra_xp += maxi(1, int(round(float(hit_score) / 10.0)))
 
+	_miss_streak = 0
 	_combo += 1
 	_max_combo = maxi(_max_combo, _combo)
+	if _combo > 0 and _combo % 50 == 0:
+		if _audio != null and _audio.has_method("play_thunder_sfx"):
+			_audio.play_thunder_sfx(false)
+		if _stage != null and _stage.has_method("trigger_sky_lightning"):
+			_stage.trigger_sky_lightning(false)
+		_spawn_floating_text("¡TRUENO %d!" % _combo, lane, ThemeFactoryScript.OVERDRIVE_GOLD)
 	_hit_flash[lane] = 1.0
 	_spawn_hit_effects(lane, judgment)
 	if not _overdrive_active:
@@ -1029,11 +1062,28 @@ func _count_judged_chord_partner(note: Dictionary) -> int:
 	return 0
 
 
+func _apply_overdrive_miss_penalty() -> void:
+	if _overdrive_active:
+		return
+	if is_overdrive_ready():
+		_overdrive_ready_misses += 1
+		if _overdrive_ready_misses < OVERDRIVE_READY_MISS_GRACE:
+			return
+		_overdrive_ready_misses = 0
+	_overdrive_energy = maxf(0.0, _overdrive_energy - OVERDRIVE_MISS_PENALTY)
+
+
+func _miss_streak_drain(base_drain: float) -> float:
+	_miss_streak += 1
+	var streak_mult := 1.0 + minf(float(_miss_streak - 1) * 0.25, 1.50)
+	return base_drain * streak_mult * _precision_damage()
+
+
 func _register_empty_press(lane: int) -> void:
 	_miss += 1
 	_combo = 0
-	_crowd = maxf(0.0, _crowd - EMPTY_DRAIN * _precision_damage())
-	_overdrive_energy = maxf(0.0, _overdrive_energy - OVERDRIVE_MISS_PENALTY)
+	_crowd = maxf(0.0, _crowd - _miss_streak_drain(EMPTY_DRAIN))
+	_apply_overdrive_miss_penalty()
 	_hit_flash[lane] = 0.6
 	_spawn_floating_text("MISS", lane, ThemeFactoryScript.DANGER)
 	if _stage != null and _stage.has_method("trigger_miss"):
@@ -1051,8 +1101,8 @@ func _register_empty_press(lane: int) -> void:
 func _register_miss(lane: int, text: String) -> void:
 	_miss += 1
 	_combo = 0
-	_crowd = maxf(0.0, _crowd - MISS_DRAIN * _precision_damage())
-	_overdrive_energy = maxf(0.0, _overdrive_energy - OVERDRIVE_MISS_PENALTY)
+	_crowd = maxf(0.0, _crowd - _miss_streak_drain(MISS_DRAIN))
+	_apply_overdrive_miss_penalty()
 	_hit_flash[lane] = 0.6
 	_spawn_floating_text(text, lane, ThemeFactoryScript.DANGER)
 	if _stage != null and _stage.has_method("trigger_miss"):
@@ -1168,6 +1218,15 @@ func _process(delta: float) -> void:
 			_finish_countdown()
 		return
 
+	if _ending_delay >= 0.0:
+		_ending_delay -= delta
+		_update_hud()
+		queue_redraw()
+		if _ending_delay <= 0.0:
+			_ending_delay = -1.0
+			finish_run("complete")
+		return
+
 	var previous := _run_time
 	if not _manual_clock and _audio != null and _audio.has_method("get_song_time") \
 			and _audio.has_method("is_track_running") and bool(_audio.is_track_running()):
@@ -1186,13 +1245,22 @@ func _process(delta: float) -> void:
 	_update_hud()
 	queue_redraw()
 	if _run_time >= _run_duration:
-		finish_run("complete")
+		if _manual_clock:
+			finish_run("complete")
+		else:
+			_ending_delay = END_DELAY_SECONDS
+			_spawn_banner("¡CANCIÓN COMPLETADA!")
 
 
 func _tick_overdrive(delta: float) -> void:
 	if not _overdrive_active:
 		return
 	_overdrive_timer = maxf(0.0, _overdrive_timer - delta)
+	_overdrive_thunder_timer -= delta
+	if _overdrive_thunder_timer <= 0.0 and _overdrive_timer > 0.4:
+		_overdrive_thunder_timer = 1.85
+		if _stage != null and _stage.has_method("trigger_sky_lightning"):
+			_stage.trigger_sky_lightning(true)
 	_overdrive_energy = OVERDRIVE_MAX * (_overdrive_timer / OVERDRIVE_SECONDS)
 	if _overdrive_timer <= 0.0:
 		_overdrive_active = false
@@ -1441,6 +1509,19 @@ func _build_pause_overlay() -> void:
 	restart.custom_minimum_size = Vector2(0, 46)
 	restart.pressed.connect(press_restart)
 	box.add_child(restart)
+
+	var glow_btn := ThemeFactoryScript.make_button(_glow_button_text(), "secondary")
+	glow_btn.add_theme_font_size_override("font_size", 14)
+	glow_btn.custom_minimum_size = Vector2(0, 44)
+	glow_btn.pressed.connect(func() -> void:
+		var next := not (_game_state != null and _game_state.has_method("is_ultra_neon_glow") and bool(_game_state.is_ultra_neon_glow()))
+		if _game_state != null and _game_state.has_method("set_ultra_neon_glow"):
+			_game_state.set_ultra_neon_glow(next)
+		if _stage != null and _stage.has_method("set_ultra_glow"):
+			_stage.set_ultra_glow(next)
+		glow_btn.text = _glow_button_text()
+	)
+	box.add_child(glow_btn)
 
 	var exit_button := ThemeFactoryScript.make_button("SALIR AL SETLIST", "ghost")
 	exit_button.add_theme_font_size_override("font_size", 15)
@@ -1837,7 +1918,7 @@ func _draw_right_panel() -> void:
 	_draw_text("OD %d%%" % int(round(od_ratio * 100.0)), Vector2(1066, 556),
 		ThemeFactoryScript.NEON_CYAN, 10)
 
-	_draw_text("VERSO → CORO → SOLO → ENCORE", Vector2(1014, 664),
+	_draw_text("VERSO · CORO · SOLO · ENCORE", Vector2(1014, 664),
 		ThemeFactoryScript.MUTED, 9)
 	draw_line(Vector2(1014, 632), Vector2(1254, 632),
 		Color(ThemeFactoryScript.NEON_CYAN, 0.30), 1.0)
@@ -1926,6 +2007,11 @@ func _draw_floating_texts() -> void:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+func _glow_button_text() -> String:
+	var ultra := _game_state != null and _game_state.has_method("is_ultra_neon_glow") and bool(_game_state.is_ultra_neon_glow())
+	return "BRILLO NEÓN: ULTRA" if ultra else "BRILLO NEÓN: NORMAL"
+
 
 func _star_thresholds() -> Array:
 	if _game_state != null and _game_state.has_method("get_star_thresholds"):

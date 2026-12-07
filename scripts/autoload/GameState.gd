@@ -73,6 +73,16 @@ var piece_stats: Dictionary = {}
 var unlocked_songs: Array[String] = []
 ## song_id -> { difficulty: best_stars (0..3) }
 var song_stars: Dictionary = {}
+## Graphics toggle: real HDR glow (default true on both Desktop & Web so Web matches Desktop; toggleable to Normal for low-end PCs).
+var ultra_neon_glow: bool = true
+
+
+func is_ultra_neon_glow() -> bool:
+	return ultra_neon_glow
+
+
+func set_ultra_neon_glow(enabled: bool) -> void:
+	ultra_neon_glow = enabled
 
 var _pieces_by_id: Dictionary = {}
 var _studios_by_id: Dictionary = {}
@@ -397,11 +407,13 @@ func get_star_thresholds(song_id: String, difficulty: String,
 		raw = song.get("shortStarThresholds")
 	var factor := float(DIFFICULTY_STAR_FACTOR.get(difficulty, 1.0))
 	var result: Array = []
+	var tier_scales := [1.0, 1.35, 2.85]
 	if raw is Array:
-		for value: Variant in raw:
-			result.append(float(value) * factor)
+		for idx in range((raw as Array).size()):
+			var t_scale := float(tier_scales[idx]) if idx < tier_scales.size() else 2.85
+			result.append(float((raw as Array)[idx]) * factor * t_scale)
 	if result.is_empty():
-		result = [16000.0 * factor, 34000.0 * factor, 58000.0 * factor]
+		result = [16000.0 * factor, 34000.0 * factor * 1.35, 58000.0 * factor * 2.85]
 	return result
 
 

@@ -72,6 +72,7 @@ var _xp_label: Label
 var _xp_bar: ProgressBar
 var _coins_label: Label
 var _collection_label: Label
+var _glow_toggle_button: Button
 var _coupon_button: Button
 
 # Bottom Dock tabs
@@ -456,6 +457,7 @@ func refresh() -> void:
 		_game_state.pieces_collected.size(), GameStateScript.COLLECTION_TOTAL,
 	]
 	_coupon_button.text = "CUPONES (%d)" % get_coupon_count()
+	_refresh_glow_toggle()
 	_notify_new_coupons()
 
 	_refresh_showcase()
@@ -616,6 +618,11 @@ func _build_top_bar() -> Control:
 	_collection_label.custom_minimum_size = Vector2(130, 0)
 	_collection_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(_collection_label)
+
+	_glow_toggle_button = _make_pill_button("NEÓN: NORMAL", Color("#14223D"), Color("#00E5FF"), ThemeFactoryScript.TEXT, 11)
+	_glow_toggle_button.custom_minimum_size = Vector2(118, 34)
+	_glow_toggle_button.pressed.connect(_on_toggle_glow_pressed)
+	row.add_child(_glow_toggle_button)
 
 	_coupon_button = _make_pill_button("CUPONES (0)", Color("#2A1B4E"), Color("#B026FF"), ThemeFactoryScript.TEXT, 12)
 	_coupon_button.custom_minimum_size = Vector2(124, 34)
@@ -1402,6 +1409,28 @@ func _apply_pill_style(btn: Button, bg: Color, bevel: Color, fg: Color) -> void:
 	btn.add_theme_color_override("font_color", fg)
 	btn.add_theme_color_override("font_hover_color", fg)
 	btn.add_theme_color_override("font_pressed_color", fg)
+
+
+func _on_toggle_glow_pressed() -> void:
+	var next := not (_game_state != null and _game_state.has_method("is_ultra_neon_glow") and bool(_game_state.is_ultra_neon_glow()))
+	if _game_state != null and _game_state.has_method("set_ultra_neon_glow"):
+		_game_state.set_ultra_neon_glow(next)
+	if _stage != null and is_instance_valid(_stage) and _stage.has_method("set_ultra_glow"):
+		_stage.set_ultra_glow(next)
+	_refresh_glow_toggle()
+
+
+func _refresh_glow_toggle() -> void:
+	if _glow_toggle_button == null:
+		return
+	var ultra := _game_state != null and _game_state.has_method("is_ultra_neon_glow") and bool(_game_state.is_ultra_neon_glow())
+	_glow_toggle_button.text = "NEÓN: ULTRA" if ultra else "NEÓN: NORMAL"
+	_apply_pill_style(
+		_glow_toggle_button,
+		Color("#FF007F") if ultra else Color("#14223D"),
+		Color("#99004D") if ultra else Color("#00E5FF"),
+		ThemeFactoryScript.TEXT
+	)
 
 
 func _ensure_selection() -> void:
