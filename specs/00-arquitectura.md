@@ -81,9 +81,10 @@ studio-run/
 - **Desktop:** Usa `AudioStreamPlayer` en modo `PLAYBACK_TYPE_STREAM` (`general/default_playback_type=0`) y un `AudioEffectSpectrumAnalyzer` en el bus Master para alimentar las 4 bandas visuales de los amplificadores.
 - **Web (`OS.has_feature("web")`):**
   - El motor Godot **no decodifica** los OGG de canciones ni ejecuta el FFT del `SpectrumAnalyzer` en el hilo principal (evita tirones en Web single-threaded).
-  - `AudioDirector` inyecta `window.__studioRunAudioApi` mediante `JavaScriptBridge` y controla un `HTMLAudioElement` apuntando a `/studio-run/audio/songs/<songId>_<mode>.ogg`.
+  - `AudioDirector` inyecta `window.__studioRunAudioApi` mediante `JavaScriptBridge` y controla un `HTMLAudioElement` apuntando a `/studio-run/audio/songs/<songId>_<mode>.ogg`, respetando un flag explícito `window.__studioRunAudioPaused` para que interacciones en el menú de pausa (como alternar `BRILLO NEÓN`) no reanuden la pista automáticamente.
+  - Los truenos en Web (`play_thunder_sfx`) se reproducen por el mismo puente nativo (`playSfx` / `stopSfx` con pool de `HTMLAudioElement`) leyendo `/studio-run/audio/sfx/thunder_1..3.wav` (evitando el mixer WebAudio single-threaded de Godot).
   - El espectro de las 4 bandas se sintetiza de forma determinista usando el reloj de la canción y el BPM (`get_spectrum_bands`).
-  - Los archivos `_full.ogg` y `_short.ogg` se sirven como estáticos en `../mansion_instrumental/public/studio-run/audio/songs/` y **no** inflan `index.pck`.
+  - Los archivos `_full.ogg` / `_short.ogg` (`public/studio-run/audio/songs/`) y `thunder_1..3.wav` (`public/studio-run/audio/sfx/`) se sirven como estáticos en `../mansion_instrumental/`.
 
 ### 3.2 Gameplay 3D y Juicio (`FretboardView.gd` + `FretboardStage3D.gd`)
 - **Escenario 3D:** `FretboardStage3D` se renderiza en un `SubViewport` (cámara cercana `(0, 3.85, 7.35)` estilo *Guitar Flash*, mástil con shader de madera oscura, trastes cromados, receptores hexagonales 3D sobre consola metálica, 2 muros Marshall de 16 conos por lado, luces/láseres desde el fondo sin lentes flotantes, rayos en el cielo y `CPUParticles3D`). Arranca con **`NEÓN: ULTRA` (HDR Glow)** activo por defecto en Web y Desktop, con selector **`NEÓN: NORMAL / ULTRA`** en el menú superior y en Pausa (`P`/`Esc`).

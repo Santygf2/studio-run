@@ -11,7 +11,7 @@ Resumen de los hitos ya implementados y verificables en el repositorio:
   - Guardado dual v3 (`user://save.json` en nativo y `localStorage["mansion-instrumental:studio-run:v1"]` en Web).
 - **Pipeline de Canciones Reales y Audio Dual (`tools/build_real_songs.py`, `AudioDirector.gd`):**
   - Procesamiento automático de 6 canciones reales desde `raw_songs/` hacia 12 archivos `.ogg` (`_full.ogg` hasta 300 s y `_short.ogg` de ~65 s) y 48 beatmaps (`easy`, `normal`, `hard`, `expert`).
-  - Reproducción Web single-threaded mediante `HTMLAudioElement` (`JavaScriptBridge`) sin bloquear el hilo principal, y streaming nativo en Desktop.
+  - Reproducción Web single-threaded mediante `HTMLAudioElement` (`JavaScriptBridge`) sin bloquear el hilo principal (incluidos truenos nativos `/studio-run/audio/sfx/thunder_1..3.wav` y bloqueo de auto-resume durante pausa), y streaming nativo en Desktop.
 - **Motor Overdrive 3D y Vistas Panorámicas (`1280x720`):**
   - Escenario 3D procedural (`Stage3D.tscn`, `FretboardStage3D.gd`, `Stage3DController.gd`) compatible con WebGL 2 (`CPUParticles3D`, materiales aditivos, láseres, amplis reactivos).
   - Flujo completo: `HangarView.gd` (selector de guitarra, setlist, dificultades y modos) -> `FretboardView.gd` (4 carriles `A/S/J/K`, conteo `3-2-1-¡ROCK!`, sustains, Overdrive `x8`) -> `PostRunView.gd` (estrellas vectoriales `VectorStar.gd`, rango, desglose, `Shockwave.gd`).

@@ -51,6 +51,7 @@ const OVERDRIVE_BOOST_DB := 2.5
 ## export, so the browser can stream/decode them without Godot's audio thread.
 ## Godot's OGG streaming and the SpectrumAnalyzer FFT stay disabled in Web.
 const WEB_SONGS_BASE_URL := "/studio-run/audio/songs/"
+const WEB_SFX_BASE_URL := "/studio-run/audio/sfx/"
 ## Element volume: Overdrive lifts the master from 0.90 to 1.00 (≈ +0.9 dB
 ## of presence) without ever clipping or restarting the element.
 const WEB_SONG_VOLUME := 0.9
@@ -99,7 +100,7 @@ const WEB_AUDIO_API_SCRIPT := """(function () {
     var events = ['pointerdown', 'keydown', 'touchstart', 'mousedown'];
     var handler = function () {
       var audio = window.__studioRunAudio;
-      if (audio && audio.paused && !audio.ended && audio.getAttribute('src')) {
+      if (audio && audio.paused && !audio.ended && !window.__studioRunAudioPaused && audio.getAttribute('src')) {
         try {
           var promise = audio.play();
           if (promise && typeof promise.catch === 'function') {
@@ -112,10 +113,14 @@ const WEB_AUDIO_API_SCRIPT := """(function () {
       window.addEventListener(events[i], handler, { passive: true });
     }
   }
+  window.__studioRunAudioPaused = false;
+  window.__studioRunSfxPool = {};
+  window.__studioRunActiveSfx = null;
   window.__studioRunAudioApi = {
     start: function (stem) {
       var audio = ensureAudio();
       window.__studioRunAudioEnded = false;
+      window.__studioRunAudioPaused = false;
       try { audio.pause(); } catch (e) {}
       audio.src = buildUrl(stem);
       audio.preload = 'auto';
@@ -127,18 +132,57 @@ const WEB_AUDIO_API_SCRIPT := """(function () {
       return true;
     },
     pause: function () {
+      window.__studioRunAudioPaused = true;
       var audio = window.__studioRunAudio;
       if (audio) { try { audio.pause(); } catch (e) {} }
     },
     resume: function () {
+      window.__studioRunAudioPaused = false;
       var audio = window.__studioRunAudio;
       if (audio && audio.paused && !audio.ended) { tryPlay(); }
     },
     stop: function () {
+      window.__studioRunAudioPaused = false;
       var audio = window.__studioRunAudio;
       window.__studioRunAudioEnded = false;
       if (audio) {
         try { audio.pause(); audio.currentTime = 0; } catch (e) {}
+      }
+    },
+    playSfx: function (url, volume) {
+      try {
+        var v = Number(volume);
+        if (!isFinite(v)) { v = 1.0; }
+        v = Math.max(0, Math.min(1, v));
+        if (window.__studioRunActiveSfx) {
+          try {
+            window.__studioRunActiveSfx.pause();
+            window.__studioRunActiveSfx.currentTime = 0;
+          } catch (e) {}
+        }
+        var pool = window.__studioRunSfxPool || (window.__studioRunSfxPool = {});
+        var sfx = pool[url];
+        if (!sfx) {
+          sfx = new Audio(url);
+          sfx.preload = 'auto';
+          pool[url] = sfx;
+        }
+        sfx.volume = v;
+        try { sfx.currentTime = 0; } catch (e) {}
+        window.__studioRunActiveSfx = sfx;
+        var p = sfx.play();
+        if (p && typeof p.catch === 'function') { p.catch(function () {}); }
+        return true;
+      } catch (e) {
+        return false;
+      }
+    },
+    stopSfx: function () {
+      if (window.__studioRunActiveSfx) {
+        try {
+          window.__studioRunActiveSfx.pause();
+          window.__studioRunActiveSfx.currentTime = 0;
+        } catch (e) {}
       }
     },
     setVolume: function (value) {
@@ -825,6 +869,8 @@ func stop_all() -> void:
 		_miss_sfx_player.stop()
 	if _thunder_sfx_player != null:
 		_thunder_sfx_player.stop()
+	if OS.has_feature("web"):
+		_web_call("stopSfx")
 	_running = false
 	_master_pos = 0.0
 	_volume_factor = 1.0
@@ -999,6 +1045,12 @@ func get_miss_sfx_player() -> AudioStreamPlayer:
 
 func play_thunder_sfx(intense: bool = false) -> void:
 	_ensure_ready()
+	if OS.has_feature("web"):
+		var pick_idx := (randi() % 3) + 1
+		var url := "%sthunder_%d.wav" % [WEB_SFX_BASE_URL, pick_idx]
+		var vol := 1.0 if intense else 0.85
+		_web_call("playSfx", [url, vol])
+		return
 	if _thunder_sfx_player == null:
 		return
 	# Prefer real recorded thunder clips if dropped into assets/audio/sfx/thunder_1..3 (.ogg/.wav).
